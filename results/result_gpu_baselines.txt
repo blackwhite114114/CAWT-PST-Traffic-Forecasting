@@ -1,0 +1,20 @@
+==============================================================================
+GPU Deep Spatio-Temporal & Time-Series Baselines | Device: cuda (NVIDIA GeForce RTX 2060)
+Start: 2026-12-11 19:40:52 | STRIDE=12 | SEED=42
+==============================================================================
+
+>>> Dataset: METR-LA | Shape=(34272, 207) | mask_zero=True
+  Samples: train=1690, val=571, test=570
+  DLinear       | 15m=3.904/8.590 | 30m=4.792/10.175 | 60m=6.294/12.280 (10.43s)
+  CAWT-DLinear  | 15m=3.905/8.587 | 30m=4.795/10.209 | 60m=6.300/12.385 (18.2s)
+  STGCN         | 15m=3.141/5.953 | 30m=3.805/7.413 | 60m=4.782/9.128 (85.11s)
+  GraphWaveNet  | 15m=2.884/5.516 | 30m=3.372/6.589 | 60m=4.054/7.932 (134.81s)
+
+>>> Dataset: PeMS04 | Shape=(16992, 307) | mask_zero=False
+  Samples: train=826, val=283, test=282
+  DLinear       | 15m=1.662/3.453 | 30m=2.096/4.606 | 60m=2.644/5.935 (5.35s)
+  CAWT-DLinear  | 15m=1.663/3.439 | 30m=2.098/4.619 | 60m=2.647/5.949 (3.9s)
+  STGCN         | 15m=1.586/3.257 | 30m=1.958/4.229 | 60m=2.447/5.381 (62.71s)
+  GraphWaveNet  | 15m=1.453/3.034 | 30m=1.785/3.996 | 60m=2.198/5.031 (101.41s)
+
+Finished at 2026-12-11 19:48:01. Saved to D:\wb_traffic_exp\result_gpu_baselines.json
