@@ -245,7 +245,7 @@ $$
 
 ### 4.3 超参数与实验环境
 
-所有 XGBoost 模型统一配置：`n_estimators=400`、`max_depth=6`、`learning_rate=0.05`、`subsample=0.8`、`colsample_bytree=0.8`、`min_child_weight=5`、`objective='reg:absoluteerror'`、`early_stopping_rounds=25`，在 CPU 4 线程（`hist` 直方图加速）上运行；对核心对比模型（`XGBoost`、`CAWT-XGB`、`CAWT-PST`）在 3 个随机种子（`{42, 102, 202}`）下独立重复实验，报告 **均值 ± 标准差**。GPU 深度基线（`DLinear`、`CAWT-DLinear`、`STGCN`、`Graph WaveNet`）基于 PyTorch 2.14.1+cu126（CUDA 12.6 运行时）在 **NVIDIA GeForce RTX 2060（6 GB 显存）** 上运行，统一采用 Masked $L_1$ 损失、Adam 优化器、高原学习率衰减（`ReduceLROnPlateau`，`factor=0.5, patience=4`）与验证集早停（`patience=10`，最大 60 epoch，`batch_size=32`），所有标准化统计量与图结构均严格仅基于训练集计算。
+所有 XGBoost 模型统一配置：`n_estimators=400`、`max_depth=6`、`learning_rate=0.05`、`subsample=0.8`、`colsample_bytree=0.8`、`min_child_weight=5`、`objective='reg:absoluteerror'`、`early_stopping_rounds=25`，在 CPU 4 线程（`hist` 直方图加速）上运行；对核心对比模型（`XGBoost`、`CAWT-XGB`、`CAWT-PST`）在 3 个随机种子（`{42, 102, 202}`）下独立重复实验，报告 **均值 ± 标准差**。GPU 深度基线（`DLinear`、`CAWT-DLinear`、`STGCN`、`Graph WaveNet`）基于 PyTorch 2.14.1+cu126（CUDA 12.6 运行时）在 **NVIDIA GeForce RTX 2060（6 GB 显存）** 上运行，统一采用 Masked $L_1$ 损失、Adam 优化器、高原学习率衰减（`ReduceLROnPlateau`，`factor=0.5, patience=4`）与验证集早停（`patience=10`，最大 60 epoch，`batch_size=32`），所有标准化统计量与图结构均严格仅基于训练集计算。为确保严格零泄漏评估的完全可复现性，本文全部实验代码、原始结果日志与绘图脚本均已开源于 https://github.com/blackwhite114114/CAWT-PST-Traffic-Forecasting。
 
 ---
 
@@ -436,7 +436,7 @@ $$
 
 ## 声明（Declarations）
 
-**数据可用性（Data availability）**：本研究使用的 METR-LA 与 PeMS04 均为公开基准数据集。支持本文结论的全部严格因果实验代码与分析脚本可向通讯作者合理请求获取（或于论文录用后在公开代码仓库发布）。
+**数据与代码可用性（Data and code availability）**：本研究使用的 METR-LA 与 PeMS04 均为公开基准数据集。支持本文全部结论的严格因果实验代码、原始输出日志与绘图脚本已公开托管于 GitHub 仓库：https://github.com/blackwhite114114/CAWT-PST-Traffic-Forecasting。
 
 **利益冲突（Competing interests）**：作者声明不存在任何可能影响本研究结果的财务或非财务利益冲突。
 
