@@ -68,7 +68,7 @@ def make_fig1():
     arr(4.95, 4.31, 5.4, 4.31, '#C9302C')
     box(5.4, 3.9, 2.35, 0.82, 'Chronological Split &\nWindow Feature Extraction', '#FCE4E4', '#C9302C')
     arr(7.75, 4.31, 8.2, 4.31, '#C9302C')
-    box(8.2, 3.9, 2.95, 0.82, 'Future Target Info Leaks into\n$t-1$ Features (+10%–39% Fake Gain)', '#FADBD8', '#A93226', fs=8.6, bold=True)
+    box(8.2, 3.9, 2.95, 0.82, 'Future Target Info Leaks into\n$t-1$ Features (+15%–39% Fake Gain)', '#FADBD8', '#A93226', fs=8.6, bold=True)
 
     # Bottom panel: Proposed Strictly Causal CAWT-PST Framework
     bg_bot = FancyBboxPatch((0.15, 0.15), 11.2, 3.25, boxstyle="round,pad=0.05,rounding_size=0.12",
@@ -166,36 +166,38 @@ def make_fig2():
     ax1.legend(loc='lower left', frameon=True, framealpha=0.9)
     ax1.grid(True, alpha=0.25)
 
-    # (b) Quantified MAE Reduction: Fake (Offline DWT) vs True (Window-DWT, CAWT)
+    # (b) Quantified MAE Reduction: Fake (Offline DWT) vs True (Raw-21, Window-DWT, CAWT)
     labels = ['METR\n15m', 'METR\n30m', 'METR\n60m', 'PeMS04\n15m', 'PeMS04\n30m', 'PeMS04\n60m']
-    fake_gains, wdwt_gains, cawt_gains = [], [], []
+    fake_gains, r21_gains, wdwt_gains, cawt_gains = [], [], [], []
     for ds in ['METR-LA', 'PeMS04']:
         for hz in ['15min', '30min', '60min']:
             blk = RES['leakage'][ds][hz]
-            base = blk['Raw-XGB']['mae']
+            base = blk['Raw-12-XGB']['mae']
             fake_gains.append((base - blk['Offline-DWT-XGB [LEAKY]']['mae']) / base * 100)
+            r21_gains.append((base - blk['Raw-21-XGB']['mae']) / base * 100)
             wdwt_gains.append((base - blk['Window-DWT-XGB [Causal]']['mae']) / base * 100)
             cawt_gains.append((base - blk['CAWT-XGB [Causal]']['mae']) / base * 100)
 
     x = np.arange(len(labels))
-    w = 0.27
-    b1 = ax2.bar(x - w, fake_gains, w, color='#E74C3C', alpha=0.88, label='Offline DWT [LEAKY]')
-    b2 = ax2.bar(x, wdwt_gains, w, color='#95A5A6', alpha=0.9, label='Window DWT [Causal]')
-    b3 = ax2.bar(x + w, cawt_gains, w, color='#2980B9', alpha=0.92, label='CAWT [Causal, Ours]')
+    w = 0.20
+    b1 = ax2.bar(x - 1.5*w, fake_gains, w, color='#E74C3C', alpha=0.88, label='Offline DWT [LEAKY]')
+    b2 = ax2.bar(x - 0.5*w, r21_gains, w, color='#F5B041', alpha=0.9, label='Raw-21 [Causal, Equal RF]')
+    b3 = ax2.bar(x + 0.5*w, wdwt_gains, w, color='#95A5A6', alpha=0.9, label='Window DWT [Causal]')
+    b4 = ax2.bar(x + 1.5*w, cawt_gains, w, color='#2980B9', alpha=0.92, label='CAWT [Causal, Ours]')
 
     for bar in b1:
         h = bar.get_height()
-        ax2.text(bar.get_x() + bar.get_width()/2, h + 0.6, f'{h:.1f}%', ha='center', va='bottom', fontsize=7.5, color='#A93226', fontweight='bold')
-    for bar in b3:
+        ax2.text(bar.get_x() + bar.get_width()/2, h + 0.6, f'{h:.1f}%', ha='center', va='bottom', fontsize=7.3, color='#A93226', fontweight='bold')
+    for bar in b4:
         h = bar.get_height()
-        ax2.text(bar.get_x() + bar.get_width()/2, h + 0.6, f'{h:.1f}%', ha='center', va='bottom', fontsize=7.2, color='#1B4F72')
+        ax2.text(bar.get_x() + bar.get_width()/2, h + 0.6, f'{h:.1f}%', ha='center', va='bottom', fontsize=7.0, color='#1B4F72')
 
     ax2.set_xticks(x)
     ax2.set_xticklabels(labels)
-    ax2.set_ylabel('Relative MAE Reduction vs. Raw XGBoost (%)')
+    ax2.set_ylabel('Relative MAE Reduction vs. Raw-12 XGB (%)')
     ax2.set_ylim(0, 44)
     ax2.set_title('(b) Inflated Leakage Gain vs. Genuine Causal Gain')
-    ax2.legend(loc='upper right', frameon=True)
+    ax2.legend(loc='upper right', frameon=True, fontsize=7.6)
     ax2.grid(True, axis='y', alpha=0.25)
 
     plt.tight_layout()
@@ -212,11 +214,11 @@ def make_fig3():
     horizons = ['15min', '30min', '60min']
     methods = [
         ('HA', '#BDC3C7', 'main', 'mae'),
-        ('DLinear (GPU)', '#A9CCE3', 'gpu', 'DLinear'),
-        ('GRU', '#7FB3D5', 'main', 'mae'),
-        ('STGCN (GPU)', '#5499C7', 'gpu', 'STGCN'),
-        ('XGBoost', '#F5B041', 'main', 'mae_mean'),
-        ('GraphWaveNet (GPU)', '#8E44AD', 'gpu', 'GraphWaveNet'),
+        ('DLinear (GPU, S=1)', '#A9CCE3', 'gpu', 'DLinear'),
+        ('GRU (GPU, S=1)', '#7FB3D5', 'gpu', 'GRU'),
+        ('STGCN (GPU, S=1)', '#5499C7', 'gpu', 'STGCN'),
+        ('XGBoost (CPU)', '#F5B041', 'main', 'mae_mean'),
+        ('GraphWaveNet (GPU, S=1)', '#8E44AD', 'gpu', 'GraphWaveNet'),
         ('CAWT-PST (Ours, CPU)', '#1E8449', 'main', 'mae_mean'),
     ]
 
@@ -229,17 +231,16 @@ def make_fig3():
 
         for idx, (mname, col, src, key) in enumerate(methods):
             if src == 'main':
-                orig_key = 'CAWT-PST (Ours)' if mname.startswith('CAWT-PST') else mname
+                orig_key = 'CAWT-PST (Ours)' if mname.startswith('CAWT-PST') else ('XGBoost' if mname.startswith('XGBoost') else mname)
                 vals = [RES['main'][ds][hz][orig_key][key] for hz in horizons]
             else:
-                vals = [GPU_RES[ds][key][hz]['mae'] for hz in horizons]
+                vals = [GPU_RES['stride1_tod'][ds][key][hz]['mae'] for hz in horizons]
             bars = ax.bar(x + offsets[idx], vals, w, color=col, edgecolor='white', lw=0.5, label=mname)
             if mname.startswith('CAWT-PST'):
                 xgb_vals = [RES['main'][ds][hz]['XGBoost']['mae_mean'] for hz in horizons]
                 leaky_vals = [RES['leakage'][ds][hz]['Offline-DWT-XGB [LEAKY]']['mae'] for hz in horizons]
                 for bar, v, xv, lv in zip(bars, vals, xgb_vals, leaky_vals):
                     imp = (xv - v) / xv * 100
-                    # Place cleanly above the bar (and above red dashed line if close)
                     y_pos = v + (0.08 if ds == 'METR-LA' else 0.04)
                     if abs(y_pos - lv) < (0.28 if ds == 'METR-LA' else 0.12):
                         y_pos = max(v, lv) + (0.12 if ds == 'METR-LA' else 0.06)
@@ -268,18 +269,18 @@ def make_fig3():
     print('Saved:', p)
 
 # ==============================================================================
-# Fig 4: Ablation Study & Parameter Sensitivity (J and K)
+# Fig 4: Ablation Study & Parameter Sensitivity (J and K up to All)
 # ==============================================================================
 def make_fig4():
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(13.2, 4.0))
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(13.6, 4.1))
 
-    # (a) Ablation at 60min (Normalized relative to Raw-12 = 100%)
+    # (a) Ablation at 60min (3-seed mean, normalized relative to Raw-12 = 100%)
     ab_keys = ['Raw-12', '+CAWT', '+CAWT+SparseSp (w/o Per)', '+CAWT+Per (w/o Sp)', '+Per+SparseSp (w/o CAWT)', 'CAWT-PST (Full)']
     ab_short = ['Raw-12', '+CAWT', 'w/o Per', 'w/o Sp', 'w/o CAWT', 'Full']
-    metr_raw = RES['ablation']['METR-LA']['60min']['Raw-12']['mae']
-    pems_raw = RES['ablation']['PeMS04']['60min']['Raw-12']['mae']
-    metr_rel = [RES['ablation']['METR-LA']['60min'][k]['mae'] / metr_raw * 100 for k in ab_keys]
-    pems_rel = [RES['ablation']['PeMS04']['60min'][k]['mae'] / pems_raw * 100 for k in ab_keys]
+    metr_raw = RES['ablation']['METR-LA']['60min']['Raw-12']['mae_mean']
+    pems_raw = RES['ablation']['PeMS04']['60min']['Raw-12']['mae_mean']
+    metr_rel = [RES['ablation']['METR-LA']['60min'][k]['mae_mean'] / metr_raw * 100 for k in ab_keys]
+    pems_rel = [RES['ablation']['PeMS04']['60min'][k]['mae_mean'] / pems_raw * 100 for k in ab_keys]
 
     x = np.arange(len(ab_short))
     w = 0.35
@@ -289,7 +290,7 @@ def make_fig4():
     ax1.set_xticklabels(ab_short, rotation=22, ha='right')
     ax1.set_ylabel('Relative MAE (% of Raw-12)')
     ax1.set_ylim(75, 103)
-    ax1.set_title('(a) Component Ablation (60 min)')
+    ax1.set_title('(a) Component Ablation (60 min, 3-Seed)')
     ax1.legend(loc='upper right', fontsize=8)
     ax1.grid(True, axis='y', alpha=0.25)
 
@@ -310,19 +311,22 @@ def make_fig4():
     ax2.legend(lines, [l.get_label() for l in lines], loc='upper right', fontsize=8)
     ax2.grid(True, alpha=0.25)
 
-    # (c) Sensitivity to Sparse Spatial Top-K (60min)
-    Ks = [0, 3, 5, 10, 20]
-    k_metr = [RES['sensitivity']['METR-LA']['K'][str(k)]['mae'] for k in Ks]
-    k_pems = [RES['sensitivity']['PeMS04']['K'][str(k)]['mae'] for k in Ks]
+    # (c) Sensitivity to Sparse Spatial Top-K (60min, full U-curve up to All)
+    Ks = ['0', '3', '5', '10', '20', '30', '50', '100', 'All']
+    kx = np.arange(len(Ks))
+    k_metr = [RES['sensitivity']['METR-LA']['K'][k]['mae'] for k in Ks]
+    k_pems = [RES['sensitivity']['PeMS04']['K'][k]['mae'] for k in Ks]
     ax3_r = ax3.twinx()
-    l3 = ax3.plot(Ks, k_metr, 'o-', color='#2E86C1', lw=2, ms=6, label='METR-LA (left)')
-    l4 = ax3_r.plot(Ks, k_pems, 's--', color='#28B463', lw=2, ms=6, label='PeMS04 (right)')
-    ax3.set_xticks(Ks)
-    ax3.set_xlabel('Sparse Spatial Neighbors K')
+    l3 = ax3.plot(kx, k_metr, 'o-', color='#2E86C1', lw=2, ms=5.5, label='METR-LA (left)')
+    l4 = ax3_r.plot(kx, k_pems, 's--', color='#28B463', lw=2, ms=5.5, label='PeMS04 (right)')
+    ax3.axvline(4, color='#7F8C8D', ls=':', lw=1.2)  # K=20 default
+    ax3.set_xticks(kx)
+    ax3.set_xticklabels(Ks, fontsize=8.2)
+    ax3.set_xlabel('Sparse Spatial Neighbors K (Default: K=20)')
     ax3.set_ylabel('METR-LA MAE (mph)', color='#2E86C1')
     ax3_r.set_ylabel('PeMS04 MAE (mph)', color='#28B463')
     ax3_r.spines['top'].set_visible(False)
-    ax3.set_title('(c) Sensitivity to Spatial Neighbors K')
+    ax3.set_title('(c) U-Shaped Over-Smoothing Curve of K')
     lines2 = l3 + l4
     ax3.legend(lines2, [l.get_label() for l in lines2], loc='upper right', fontsize=8)
     ax3.grid(True, alpha=0.25)

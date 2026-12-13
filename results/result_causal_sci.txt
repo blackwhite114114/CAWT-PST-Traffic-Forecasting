@@ -1,0 +1,116 @@
+==============================================================================
+SCI-Grade Strictly Causal Multi-Scale Traffic Speed Forecasting Experiments
+Start: 2026-12-13 12:53:09 | STRIDE=12 | SEEDS=[42, 102, 202]
+==============================================================================
+
+>>> Dataset: METR-LA | Shape=(34272, 207) | mask_zero=True | split=(20563, 27417)
+  Precompute: CAWT=0.400s | Offline-DWT=1.240s | dens(K=20)=0.0966 | dens(thr=0.6)=0.0474
+
+  --- METR-LA | Horizon 15min ---
+    [LEAKY] Offline-DWT  MAE=2.150  RMSE=3.593  MAPE=5.32%
+    Raw-21-XGB           MAE=3.090  RMSE=6.073  MAPE=8.21%
+    HA                   MAE=3.924  RMSE=7.638  MAPE=10.49%
+    Ridge                MAE=3.398  RMSE=6.127  MAPE=9.10%
+    CAWT-Ridge           MAE=3.376  RMSE=6.116  MAPE=9.05%
+    XGBoost (3-seed)     MAE=3.099±0.000  RMSE=6.091  MAPE=8.22%
+    Window-DWT [Causal]  MAE=3.091  RMSE=6.077  (prep=0.88s)
+    CAWT-XGB (3-seed)    MAE=3.086±0.001  RMSE=6.075  MAPE=8.20%
+    CAWT-PST (3-seed)    MAE=2.897±0.001  RMSE=5.540  MAPE=7.72% (23.6s)
+    Ablation (3-seed):   w/o CAWT=2.902 | w/o Sp=2.955 | w/o Per=2.990 | ThrSp=2.906
+
+  --- METR-LA | Horizon 30min ---
+    [LEAKY] Offline-DWT  MAE=2.845  RMSE=5.132  MAPE=7.60%
+    Raw-21-XGB           MAE=3.867  RMSE=7.756  MAPE=11.11%
+    HA                   MAE=4.642  RMSE=9.065  MAPE=13.01%
+    Ridge                MAE=4.293  RMSE=7.745  MAPE=12.31%
+    CAWT-Ridge           MAE=4.276  RMSE=7.738  MAPE=12.26%
+    XGBoost (3-seed)     MAE=3.875±0.001  RMSE=7.777  MAPE=11.10%
+    Window-DWT [Causal]  MAE=3.871  RMSE=7.779  (prep=0.84s)
+    CAWT-XGB (3-seed)    MAE=3.856±0.000  RMSE=7.757  MAPE=11.08%
+    CAWT-PST (3-seed)    MAE=3.394±0.001  RMSE=6.558  MAPE=9.72% (22.7s)
+    Ablation (3-seed):   w/o CAWT=3.398 | w/o Sp=3.488 | w/o Per=3.679 | ThrSp=3.414
+
+  --- METR-LA | Horizon 60min ---
+    [LEAKY] Offline-DWT  MAE=4.212  RMSE=7.850  MAPE=12.15%
+    Raw-21-XGB           MAE=4.971  RMSE=9.605  MAPE=15.18%
+    HA                   MAE=5.724  RMSE=10.874  MAPE=16.07%
+    Ridge                MAE=5.589  RMSE=9.528  MAPE=16.59%
+    CAWT-Ridge           MAE=5.573  RMSE=9.523  MAPE=16.55%
+    XGBoost (3-seed)     MAE=4.992±0.001  RMSE=9.658  MAPE=15.16%
+    Window-DWT [Causal]  MAE=4.965  RMSE=9.605  (prep=1.03s)
+    CAWT-XGB (3-seed)    MAE=4.933±0.001  RMSE=9.557  MAPE=15.13%
+    CAWT-PST (3-seed)    MAE=3.972±0.002  RMSE=7.624  MAPE=12.11% (22.0s)
+    Ablation (3-seed):   w/o CAWT=3.973 | w/o Sp=4.088 | w/o Per=4.636 | ThrSp=4.014
+
+  --- METR-LA | Parameter Sensitivity (60min) ---
+    Sensitivity J=1: MAE=4.967 RMSE=9.613
+    Sensitivity J=2: MAE=4.959 RMSE=9.601
+    Sensitivity J=3: MAE=4.963 RMSE=9.605
+    Sensitivity J=4: MAE=4.933 RMSE=9.557
+    Sensitivity J=5: MAE=4.927 RMSE=9.541
+    Sensitivity K=0: MAE=4.085 RMSE=8.040
+    Sensitivity K=3: MAE=4.051 RMSE=7.905
+    Sensitivity K=5: MAE=4.028 RMSE=7.822
+    Sensitivity K=10: MAE=3.992 RMSE=7.691
+    Sensitivity K=20: MAE=3.970 RMSE=7.620
+    Sensitivity K=30: MAE=3.979 RMSE=7.635
+    Sensitivity K=50: MAE=3.976 RMSE=7.632
+    Sensitivity K=100: MAE=3.992 RMSE=7.667
+    Sensitivity K=All: MAE=4.008 RMSE=7.711
+
+>>> Dataset: PeMS04 | Shape=(16992, 307) | mask_zero=False | split=(10195, 13593)
+  Precompute: CAWT=0.252s | Offline-DWT=0.374s | dens(K=20)=0.0650 | dens(thr=0.6)=0.0977
+
+  --- PeMS04 | Horizon 15min ---
+    [LEAKY] Offline-DWT  MAE=0.953  RMSE=1.821  MAPE=1.87%
+    Raw-21-XGB           MAE=1.542  RMSE=3.258  MAPE=3.04%
+    HA                   MAE=2.025  RMSE=4.603  MAPE=4.20%
+    Ridge                MAE=1.713  RMSE=3.363  MAPE=3.35%
+    CAWT-Ridge           MAE=1.711  RMSE=3.363  MAPE=3.35%
+    XGBoost (3-seed)     MAE=1.549±0.001  RMSE=3.268  MAPE=3.05%
+    Window-DWT [Causal]  MAE=1.521  RMSE=3.198  (prep=0.66s)
+    CAWT-XGB (3-seed)    MAE=1.516±0.001  RMSE=3.207  MAPE=2.97%
+    CAWT-PST (3-seed)    MAE=1.403±0.001  RMSE=2.963  MAPE=2.79% (15.1s)
+    Ablation (3-seed):   w/o CAWT=1.423 | w/o Sp=1.417 | w/o Per=1.481 | ThrSp=1.409
+
+  --- PeMS04 | Horizon 30min ---
+    [LEAKY] Offline-DWT  MAE=1.387  RMSE=2.855  MAPE=2.87%
+    Raw-21-XGB           MAE=1.952  RMSE=4.398  MAPE=4.18%
+    HA                   MAE=2.401  RMSE=5.523  MAPE=5.19%
+    Ridge                MAE=2.197  RMSE=4.491  MAPE=4.65%
+    CAWT-Ridge           MAE=2.195  RMSE=4.492  MAPE=4.66%
+    XGBoost (3-seed)     MAE=1.967±0.000  RMSE=4.427  MAPE=4.21%
+    Window-DWT [Causal]  MAE=1.935  RMSE=4.361  (prep=0.71s)
+    CAWT-XGB (3-seed)    MAE=1.924±0.000  RMSE=4.350  MAPE=4.13%
+    CAWT-PST (3-seed)    MAE=1.711±0.001  RMSE=3.828  MAPE=3.76% (14.6s)
+    Ablation (3-seed):   w/o CAWT=1.728 | w/o Sp=1.733 | w/o Per=1.855 | ThrSp=1.716
+
+  --- PeMS04 | Horizon 60min ---
+    [LEAKY] Offline-DWT  MAE=2.139  RMSE=4.730  MAPE=4.87%
+    Raw-21-XGB           MAE=2.486  RMSE=5.659  MAPE=5.82%
+    HA                   MAE=2.956  RMSE=6.762  MAPE=6.57%
+    Ridge                MAE=2.844  RMSE=5.761  MAPE=6.38%
+    CAWT-Ridge           MAE=2.844  RMSE=5.765  MAPE=6.39%
+    XGBoost (3-seed)     MAE=2.502±0.001  RMSE=5.690  MAPE=5.83%
+    Window-DWT [Causal]  MAE=2.466  RMSE=5.664  (prep=0.74s)
+    CAWT-XGB (3-seed)    MAE=2.446±0.001  RMSE=5.630  MAPE=5.72%
+    CAWT-PST (3-seed)    MAE=2.042±0.003  RMSE=4.678  MAPE=4.80% (14.9s)
+    Ablation (3-seed):   w/o CAWT=2.056 | w/o Sp=2.086 | w/o Per=2.303 | ThrSp=2.061
+
+  --- PeMS04 | Parameter Sensitivity (60min) ---
+    Sensitivity J=1: MAE=2.480 RMSE=5.666
+    Sensitivity J=2: MAE=2.472 RMSE=5.662
+    Sensitivity J=3: MAE=2.465 RMSE=5.661
+    Sensitivity J=4: MAE=2.445 RMSE=5.630
+    Sensitivity J=5: MAE=2.442 RMSE=5.617
+    Sensitivity K=0: MAE=2.087 RMSE=4.815
+    Sensitivity K=3: MAE=2.072 RMSE=4.765
+    Sensitivity K=5: MAE=2.068 RMSE=4.757
+    Sensitivity K=10: MAE=2.056 RMSE=4.728
+    Sensitivity K=20: MAE=2.042 RMSE=4.678
+    Sensitivity K=30: MAE=2.041 RMSE=4.664
+    Sensitivity K=50: MAE=2.042 RMSE=4.661
+    Sensitivity K=100: MAE=2.045 RMSE=4.676
+    Sensitivity K=All: MAE=2.064 RMSE=4.722
+
+All experiments finished at 2026-12-13 13:39:46. Saved to D:\CAWT-PST-Traffic-Forecasting\results\result_causal_sci.json

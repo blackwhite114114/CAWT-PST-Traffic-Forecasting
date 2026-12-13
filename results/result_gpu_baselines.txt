@@ -1,20 +1,30 @@
 ==============================================================================
-GPU Deep Spatio-Temporal & Time-Series Baselines | Device: cuda (NVIDIA GeForce RTX 2060)
-Start: 2026-12-11 19:40:52 | STRIDE=12 | SEED=42
+Fair GPU Deep Baselines (STRIDE=1 + ToD & STRIDE=12 + ToD) | Device: cuda (NVIDIA GeForce RTX 2060)
+Start: 2026-12-13 14:44:11 | SEED=42
 ==============================================================================
 
 >>> Dataset: METR-LA | Shape=(34272, 207) | mask_zero=True
-  Samples: train=1690, val=571, test=570
-  DLinear       | 15m=3.904/8.590 | 30m=4.792/10.175 | 60m=6.294/12.280 (10.43s)
-  CAWT-DLinear  | 15m=3.905/8.587 | 30m=4.795/10.209 | 60m=6.300/12.385 (18.2s)
-  STGCN         | 15m=3.141/5.953 | 30m=3.805/7.413 | 60m=4.782/9.128 (85.11s)
-  GraphWaveNet  | 15m=2.884/5.516 | 30m=3.372/6.589 | 60m=4.054/7.932 (134.81s)
+  [Part A: STRIDE=1 + ToD] Samples: train=20275, val=6854, test=570
+  LSTM (GPU,S=1)      | 15m=3.000/5.940 | 30m=3.652/7.378 | 60m=4.521/8.960 (375.92s, 0.327ms)
+  GRU (GPU,S=1)       | 15m=3.010/5.944 | 30m=3.654/7.364 | 60m=4.516/8.948 (346.99s, 0.275ms)
+  DLinear (S=1+ToD)   | 15m=3.267/6.289 | 30m=4.032/7.952 | 60m=5.123/9.884 (21.77s, 0.215ms)
+  CAWT-DLinear (S=1)  | 15m=3.260/6.257 | 30m=4.029/7.925 | 60m=5.118/9.856 (119.2s, 0.206ms)
+  STGCN (S=1+ToD)     | 15m=2.938/5.515 | 30m=3.459/6.651 | 60m=4.182/8.028 (832.38s, 1.43ms)
+  GraphWaveNet (S=1)  | 15m=2.792/5.348 | 30m=3.205/6.418 | 60m=3.669/7.425 (1294.01s, 2.989ms)
+  [Part B: STRIDE=12 + ToD] Samples: train=1690, val=571, test=570
+  STGCN (S=12+ToD)    | 15m=3.008/5.622 | 30m=3.592/6.904 | 60m=4.391/8.397 (88.48s)
+  GraphWaveNet (S=12) | 15m=2.850/5.471 | 30m=3.311/6.517 | 60m=3.882/7.681 (135.77s)
 
 >>> Dataset: PeMS04 | Shape=(16992, 307) | mask_zero=False
-  Samples: train=826, val=283, test=282
-  DLinear       | 15m=1.662/3.453 | 30m=2.096/4.606 | 60m=2.644/5.935 (5.35s)
-  CAWT-DLinear  | 15m=1.663/3.439 | 30m=2.098/4.619 | 60m=2.647/5.949 (3.9s)
-  STGCN         | 15m=1.586/3.257 | 30m=1.958/4.229 | 60m=2.447/5.381 (62.71s)
-  GraphWaveNet  | 15m=1.453/3.034 | 30m=1.785/3.996 | 60m=2.198/5.031 (101.41s)
+  [Part A: STRIDE=1 + ToD] Samples: train=9907, val=3398, test=282
+  LSTM (GPU,S=1)      | 15m=1.497/3.160 | 30m=1.864/4.188 | 60m=2.333/5.346 (273.9s, 0.312ms)
+  GRU (GPU,S=1)       | 15m=1.509/3.175 | 30m=1.886/4.232 | 60m=2.348/5.381 (246.68s, 0.284ms)
+  DLinear (S=1+ToD)   | 15m=1.660/3.440 | 30m=2.090/4.596 | 60m=2.632/5.893 (24.84s, 0.254ms)
+  CAWT-DLinear (S=1)  | 15m=1.659/3.437 | 30m=2.087/4.588 | 60m=2.635/5.881 (71.64s, 0.249ms)
+  STGCN (S=1+ToD)     | 15m=1.513/3.124 | 30m=1.846/4.036 | 60m=2.258/5.073 (624.1s, 1.676ms)
+  GraphWaveNet (S=1)  | 15m=1.450/3.049 | 30m=1.757/3.966 | 60m=2.152/4.957 (993.44s, 3.109ms)
+  [Part B: STRIDE=12 + ToD] Samples: train=826, val=283, test=282
+  STGCN (S=12+ToD)    | 15m=1.554/3.190 | 30m=1.911/4.117 | 60m=2.351/5.160 (65.26s)
+  GraphWaveNet (S=12) | 15m=1.467/3.052 | 30m=1.815/4.013 | 60m=2.230/5.055 (102.73s)
 
-Finished at 2026-12-11 19:48:01. Saved to D:\wb_traffic_exp\result_gpu_baselines.json
+Finished at 2026-12-13 16:19:05. Saved to D:\CAWT-PST-Traffic-Forecasting\results\result_gpu_baselines.json

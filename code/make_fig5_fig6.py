@@ -17,7 +17,7 @@ from xgboost import XGBRegressor
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from experiment_causal_sci import cawt_decompose, build_sparse_adj, extract_cawt_feats, load_data
+from experiment_causal_sci import causal_locf, cawt_decompose, build_sparse_adj, extract_cawt_feats, load_data, DEFAULT_K
 
 with open(os.path.join(RES_DIR, 'result_causal_sci.json'), 'r', encoding='utf-8') as f:
     RES = json.load(f)
@@ -40,16 +40,17 @@ def train_models_for_viz(name, hz=12, stride=12):
     data, mask_zero = load_data(name)
     T, N = data.shape
     tr_end, va_end = int(T * 0.6), int(T * 0.8)
+    data_in = causal_locf(data, tr_end) if mask_zero else data
 
-    cawt4 = cawt_decompose(data, J=4)
-    adj_k5, tr_clean, _ = build_sparse_adj(data[:tr_end], mask_zero=mask_zero, K=5)
-    nbr_k5 = data @ adj_k5.T
-    nbr_cawt = cawt_decompose(nbr_k5, J=3)
+    cawt4 = cawt_decompose(data_in, J=4)
+    adj_def, tr_clean, _ = build_sparse_adj(data_in[:tr_end], mask_zero=False, K=DEFAULT_K)
+    nbr_def = data_in @ adj_def.T
+    nbr_cawt = cawt_decompose(nbr_def, J=3)
 
     ts_list = np.arange(288, T - hz, stride)
     ts_grid = np.broadcast_to(ts_list[:, None], (len(ts_list), N))
     y = data[ts_list + hz - 1]
-    raw12 = np.stack([data[ts_list - 12 + k] for k in range(12)], axis=-1).astype(np.float32)
+    raw12 = np.stack([data_in[ts_list - 12 + k] for k in range(12)], axis=-1).astype(np.float32)
     X_cawt = extract_cawt_feats(cawt4, ts_list, J=4)
 
     tod = (ts_list % 288)[:, None]
@@ -58,8 +59,8 @@ def train_models_for_viz(name, hz=12, stride=12):
     dow = ((ts_list // 288) % 7)[:, None]
     dow_sin = np.broadcast_to(np.sin(2*np.pi*dow/7), (len(ts_list), N))[..., None]
     dow_cos = np.broadcast_to(np.cos(2*np.pi*dow/7), (len(ts_list), N))[..., None]
-    day_target = data[ts_list - 288 + hz - 1][..., None]
-    day_cur = data[ts_list - 288 - 1][..., None]
+    day_target = data_in[ts_list - 288 + hz - 1][..., None]
+    day_cur = data_in[ts_list - 288 - 1][..., None]
     day_delta = day_target - day_cur
     day_cawt_t = cawt4[ts_list - 288 + hz - 1, :, 0:1]
     node_mean = np.broadcast_to(tr_clean.mean(axis=0)[None, :], (len(ts_list), N))[..., None]
@@ -67,9 +68,9 @@ def train_models_for_viz(name, hz=12, stride=12):
     X_per = np.concatenate([day_target, day_cur, day_delta, day_cawt_t, tod_sin, tod_cos, dow_sin, dow_cos, node_mean, node_std], axis=-1).astype(np.float32)
 
     X_sp = np.concatenate([
-        nbr_k5[ts_list - 1][..., None],
-        (nbr_k5[ts_list - 1] - nbr_k5[ts_list - 4])[..., None],
-        (data[ts_list - 1] - nbr_k5[ts_list - 1])[..., None],
+        nbr_def[ts_list - 1][..., None],
+        (nbr_def[ts_list - 1] - nbr_def[ts_list - 4])[..., None],
+        (data_in[ts_list - 1] - nbr_def[ts_list - 1])[..., None],
         nbr_cawt[ts_list - 1, :, 0:1]
     ], axis=-1).astype(np.float32)
 
@@ -173,34 +174,37 @@ print("Saved:", p5)
 # ==============================================================================
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.5), gridspec_kw={'width_ratios': [1.15, 1.0]})
 
-# (a) PeMS04 60-min Accuracy vs Training Time (log x-axis)
+# (a) PeMS04 60-min Accuracy vs Fair Multi-Horizon Training Time (log x-axis)
+g1 = GPU_RES['stride1_tod']['PeMS04']
+xgb_3hz = sum(RES['main']['PeMS04'][h]['XGBoost']['time_s'] for h in ['15min', '30min', '60min'])
+cawt_3hz = RES['timing']['PeMS04']['cawt_pst_3hz_s']
 pts = [
-    ('DLinear (GPU)',      GPU_RES['PeMS04']['DLinear']['60min']['time_s'],      GPU_RES['PeMS04']['DLinear']['60min']['mae'],      '#5DADE2', 'o', (8, 4)),
-    ('LSTM (CPU)',         RES['main']['PeMS04']['60min']['LSTM']['time_s'],    RES['main']['PeMS04']['60min']['LSTM']['mae'],     '#7F8C8D', 's', (8, 4)),
-    ('GRU (CPU)',          RES['main']['PeMS04']['60min']['GRU']['time_s'],     RES['main']['PeMS04']['60min']['GRU']['mae'],      '#566573', '^', (8, 3)),
-    ('XGBoost (CPU)',      RES['main']['PeMS04']['60min']['XGBoost']['time_s'], RES['main']['PeMS04']['60min']['XGBoost']['mae_mean'], '#F39C12', 'D', (-22, 8)),
-    ('STGCN (GPU)',        GPU_RES['PeMS04']['STGCN']['60min']['time_s'],       GPU_RES['PeMS04']['STGCN']['60min']['mae'],        '#2E86C1', 'P', (-36, 9)),
-    ('GraphWaveNet (GPU)', GPU_RES['PeMS04']['GraphWaveNet']['60min']['time_s'],GPU_RES['PeMS04']['GraphWaveNet']['60min']['mae'], '#8E44AD', 'X', (-78, -15)),
-    ('CAWT-PST (Ours, CPU)', RES['main']['PeMS04']['60min']['CAWT-PST (Ours)']['time_s'], RES['main']['PeMS04']['60min']['CAWT-PST (Ours)']['mae_mean'], '#1E8449', '*', (10, -4)),
+    ('DLinear (GPU, S=1)',      g1['DLinear']['60min']['time_s'],      g1['DLinear']['60min']['mae'],      '#5DADE2', 'o', (8, 4)),
+    ('GRU (GPU, S=1)',          g1['GRU']['60min']['time_s'],          g1['GRU']['60min']['mae'],          '#566573', '^', (-55, 8)),
+    ('LSTM (GPU, S=1)',         g1['LSTM']['60min']['time_s'],         g1['LSTM']['60min']['mae'],         '#7F8C8D', 's', (8, -4)),
+    ('XGBoost (CPU, 3-hz)',     xgb_3hz,                               RES['main']['PeMS04']['60min']['XGBoost']['mae_mean'], '#F39C12', 'D', (8, 4)),
+    ('STGCN (GPU, S=1)',        g1['STGCN']['60min']['time_s'],        g1['STGCN']['60min']['mae'],        '#2E86C1', 'P', (-68, 9)),
+    ('GraphWaveNet (GPU, S=1)', g1['GraphWaveNet']['60min']['time_s'], g1['GraphWaveNet']['60min']['mae'], '#8E44AD', 'X', (-105, -14)),
+    ('CAWT-PST (CPU, 3-hz)',    cawt_3hz,                              RES['main']['PeMS04']['60min']['CAWT-PST (Ours)']['mae_mean'], '#1E8449', '*', (10, -4)),
 ]
 
 for label, t_s, mae_v, col, mk, offset in pts:
     sz = 220 if mk == '*' else 85
     ax1.scatter(t_s, mae_v, s=sz, c=col, marker=mk, edgecolors='#1A1A1A' if mk == '*' else 'white', lw=0.9, zorder=5)
     ax1.annotate(label, (t_s, mae_v), xytext=offset, textcoords='offset points',
-                 fontsize=8.3, fontweight='bold' if mk == '*' else 'normal',
+                 fontsize=8.2, fontweight='bold' if mk == '*' else 'normal',
                  color='#145A32' if mk == '*' else '#2C3E50')
 
 # Highlight Pareto-optimal lower-left direction
-ax1.annotate('Better Accuracy &\nFaster Training', xy=(7.0, 2.04), xytext=(22.0, 2.18),
+ax1.annotate('Better Accuracy &\nFaster Training', xy=(22.0, 2.02), xytext=(80.0, 2.15),
              arrowprops=dict(arrowstyle='->', color='#1E8449', lw=1.4, ls='--'),
              fontsize=8.2, style='italic', color='#145A32')
 ax1.set_xscale('log')
-ax1.set_xlim(3.5, 190)
-ax1.set_ylim(1.98, 2.82)
-ax1.set_xlabel('End-to-End Training Time (seconds, log scale)')
+ax1.set_xlim(15, 1800)
+ax1.set_ylim(1.96, 2.75)
+ax1.set_xlabel('Total Multi-Horizon Training Time (seconds, log scale)')
 ax1.set_ylabel('PeMS04 60-min MAE (mph)')
-ax1.set_title('(a) Accuracy–Efficiency Trade-off (PeMS04, 307 Nodes)')
+ax1.set_title('(a) Accuracy–Efficiency Pareto Frontier (PeMS04, 307 Nodes)')
 ax1.grid(True, which='both', alpha=0.22)
 
 # (b) Feature Group Gain Importance in CAWT-PST (60 min)

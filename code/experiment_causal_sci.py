@@ -19,7 +19,6 @@ import numpy as np
 import pywt
 from xgboost import XGBRegressor
 from sklearn.linear_model import Ridge
-from dl_univariate import UniRNN
 
 OUT_TXT = os.path.join(RES_DIR, 'result_causal_sci.txt')
 OUT_JSON = os.path.join(RES_DIR, 'result_causal_sci.json')
@@ -29,13 +28,30 @@ HORIZONS = [3, 6, 12]  # 15, 30, 60 min
 STRIDE = 12
 TR, VA = 0.6, 0.8
 SEEDS = [42, 102, 202]
-DL_TRAIN_CAP = 30000
-DL_EPOCHS = 25
+DEFAULT_K = 20
 
 def log(msg=''):
     print(msg, flush=True)
     with open(OUT_TXT, 'a', encoding='utf-8') as f:
         f.write(str(msg) + '\n')
+
+def causal_locf(data, tr_end):
+    """
+    Strictly causal Last-Observation-Carried-Forward (LOCF) for missing zeros (e.g. METR-LA).
+    Initial state uses training-set column means (strictly no future leakage).
+    Used ONLY for model input features; ground-truth labels & masked evaluation remain raw.
+    """
+    T, N = data.shape
+    tr = data[:tr_end]
+    valid_cnt = (tr > 1e-3).sum(0)
+    col_mean = np.where(valid_cnt > 0, tr.sum(0) / np.maximum(valid_cnt, 1), 0.0).astype(np.float32)
+    out = data.astype(np.float32).copy()
+    cur = col_mean.copy()
+    for t in range(T):
+        v = out[t] > 1e-3
+        cur = np.where(v, out[t], cur)
+        out[t] = cur
+    return out
 
 def masked_metrics(yt, yp, mask_zero=True):
     m = (yt > 1e-3) if mask_zero else np.ones_like(yt, dtype=bool)
@@ -136,7 +152,7 @@ def extract_cawt_feats(cawt, ts_list, J=4):
     ], axis=-1)
     return np.concatenate([cur, diff1, diff3, energy], axis=-1).astype(np.float32)
 
-def fit_eval_xgb(X_3d, y_2d, ts_grid, tr_end, va_end, mask_zero=True, seed=42):
+def fit_eval_xgb(X_3d, y_2d, ts_grid, tr_end, va_end, mask_zero=True, seed=42, measure_infer=False):
     X = X_3d.reshape(-1, X_3d.shape[-1]).astype(np.float32)
     yv = y_2d.reshape(-1).astype(np.float32)
     tv = ts_grid.reshape(-1)
@@ -159,6 +175,16 @@ def fit_eval_xgb(X_3d, y_2d, ts_grid, tr_end, va_end, mask_zero=True, seed=42):
     res = masked_metrics(yv[mte], p, mask_zero=mask_zero)
     res['time_s'] = round(elapsed, 2)
     res['best_iter'] = int(m.best_iteration)
+    if measure_infer:
+        # Single-step online inference latency for all N nodes at one timestamp
+        x_step = X_3d[-1].astype(np.float32)  # (N, D)
+        for _ in range(10):
+            _ = m.predict(x_step)
+        t_inf0 = time.perf_counter()
+        n_rep = 100
+        for _ in range(n_rep):
+            _ = m.predict(x_step)
+        res['infer_ms'] = round((time.perf_counter() - t_inf0) * 1000.0 / n_rep, 3)
     return res
 
 def fit_eval_ridge(X_3d, y_2d, ts_grid, tr_end, va_end, mask_zero=True):
@@ -229,46 +255,65 @@ def main():
         tr_end, va_end = int(T * TR), int(T * VA)
         log(f'\n>>> Dataset: {name} | Shape={data.shape} | mask_zero={mask_zero} | split=({tr_end}, {va_end})')
 
+        # Strictly causal LOCF for missing zeros on input features ONLY (y remains raw & masked)
+        data_in = causal_locf(data, tr_end) if mask_zero else data
+
         # 1. Precompute CAWT (strictly causal) and Offline DWT (leaky baseline)
         t0 = time.time()
-        cawt4 = cawt_decompose(data, J=4)
+        cawt4 = cawt_decompose(data_in, J=4)
         t_cawt = time.time() - t0
 
         t0 = time.time()
-        nc_dwt = offline_noncausal_dwt(data, 'db4', 3)
+        nc_dwt = offline_noncausal_dwt(data_in, 'db4', 3)
         t_nc = time.time() - t0
 
-        # 2. Build sparse Top-K=5 adjacency strictly on training set
-        adj_k5, tr_clean, dens_k5 = build_sparse_adj(data[:tr_end], mask_zero=mask_zero, K=5)
-        nbr_k5 = data @ adj_k5.T
-        nbr_cawt = cawt_decompose(nbr_k5, J=3)
+        # 2. Build sparse Top-K=DEFAULT_K (20) adjacency strictly on training set
+        adj_def, tr_clean, dens_def = build_sparse_adj(data_in[:tr_end], mask_zero=False, K=DEFAULT_K)
+        nbr_def = data_in @ adj_def.T
+        nbr_cawt = cawt_decompose(nbr_def, J=3)
 
-        # Also build dense adjacency (thr=0.6) strictly on training set for ablation comparison
-        adj_dense, _, dens_dense = build_sparse_adj(data[:tr_end], mask_zero=mask_zero, dense_thr=0.6)
-        nbr_dense = data @ adj_dense.T
-        nbr_dense_cawt = cawt_decompose(nbr_dense, J=3)
+        # Also build threshold adjacency (thr=0.6) strictly on training set for ablation comparison
+        adj_thr, _, dens_thr = build_sparse_adj(data_in[:tr_end], mask_zero=False, dense_thr=0.6)
+        nbr_thr = data_in @ adj_thr.T
+        nbr_thr_cawt = cawt_decompose(nbr_thr, J=3)
 
         all_res['timing'][name] = {
             'cawt_s': round(t_cawt, 3),
             'offline_dwt_s': round(t_nc, 3),
-            'adj_k5_density': round(dens_k5, 4),
-            'adj_dense_density': round(dens_dense, 4),
+            'default_k': DEFAULT_K,
+            'adj_default_density': round(dens_def, 4),
+            'adj_thr06_density': round(dens_thr, 4),
         }
-        log(f'  Precompute: CAWT={t_cawt:.3f}s | Offline-DWT={t_nc:.3f}s | dens(K=5)={dens_k5:.4f} | dens(thr=0.6)={dens_dense:.4f}')
+        log(f'  Precompute: CAWT={t_cawt:.3f}s | Offline-DWT={t_nc:.3f}s | dens(K={DEFAULT_K})={dens_def:.4f} | dens(thr=0.6)={dens_thr:.4f}')
 
         all_res['main'][name] = {}
         all_res['leakage'][name] = {}
         all_res['ablation'][name] = {}
+
+        def agg(lst):
+            out = {
+                'mae_mean': float(np.mean([x['mae'] for x in lst])),
+                'mae_std': float(np.std([x['mae'] for x in lst])),
+                'rmse_mean': float(np.mean([x['rmse'] for x in lst])),
+                'rmse_std': float(np.std([x['rmse'] for x in lst])),
+                'mape_mean': float(np.mean([x['mape'] for x in lst])),
+                'mape_std': float(np.std([x['mape'] for x in lst])),
+                'time_s': float(np.mean([x['time_s'] for x in lst])),
+            }
+            if 'infer_ms' in lst[0]:
+                out['infer_ms'] = float(np.mean([x['infer_ms'] for x in lst if 'infer_ms' in x]))
+            return out
 
         for hz in HORIZONS:
             hz_key = f'{hz*5}min'
             log(f'\n  --- {name} | Horizon {hz_key} ---')
             ts_list = np.arange(288, T - hz, STRIDE)
             ts_grid = np.broadcast_to(ts_list[:, None], (len(ts_list), N))
-            y = data[ts_list + hz - 1]
+            y = data[ts_list + hz - 1]  # raw ground truth
 
-            # Raw 12 steps
-            raw12 = np.stack([data[ts_list - 12 + k] for k in range(12)], axis=-1).astype(np.float32)
+            # Raw 12 steps & Raw 21 steps (equal receptive field to CAWT J=4 + 6-step energy)
+            raw12 = np.stack([data_in[ts_list - 12 + k] for k in range(12)], axis=-1).astype(np.float32)
+            raw21 = np.stack([data_in[ts_list - 21 + k] for k in range(21)], axis=-1).astype(np.float32)
 
             # HA baseline (test set)
             mte = ts_grid.reshape(-1) >= va_end
@@ -299,8 +344,8 @@ def main():
             dow = ((ts_list // 288) % 7)[:, None]
             dow_sin = np.broadcast_to(np.sin(2*np.pi*dow/7), (len(ts_list), N))[..., None]
             dow_cos = np.broadcast_to(np.cos(2*np.pi*dow/7), (len(ts_list), N))[..., None]
-            day_target = data[ts_list - 288 + hz - 1][..., None]
-            day_cur = data[ts_list - 288 - 1][..., None]
+            day_target = data_in[ts_list - 288 + hz - 1][..., None]
+            day_cur = data_in[ts_list - 288 - 1][..., None]
             day_delta = day_target - day_cur
             day_cawt_t = cawt4[ts_list - 288 + hz - 1, :, 0:1]
             node_mean = np.broadcast_to(tr_clean.mean(axis=0)[None, :], (len(ts_list), N))[..., None]
@@ -308,70 +353,63 @@ def main():
 
             X_per = np.concatenate([day_target, day_cur, day_delta, day_cawt_t, tod_sin, tod_cos, dow_sin, dow_cos, node_mean, node_std], axis=-1).astype(np.float32)
 
-            # Sparse spatial features (K=5)
-            X_sp_k5 = np.concatenate([
-                nbr_k5[ts_list - 1][..., None],
-                (nbr_k5[ts_list - 1] - nbr_k5[ts_list - 4])[..., None],
-                (data[ts_list - 1] - nbr_k5[ts_list - 1])[..., None],
+            # Sparse spatial features (K=DEFAULT_K=20)
+            X_sp_def = np.concatenate([
+                nbr_def[ts_list - 1][..., None],
+                (nbr_def[ts_list - 1] - nbr_def[ts_list - 4])[..., None],
+                (data_in[ts_list - 1] - nbr_def[ts_list - 1])[..., None],
                 nbr_cawt[ts_list - 1, :, 0:1]
             ], axis=-1).astype(np.float32)
 
-            # Dense spatial features (thr=0.6)
-            X_sp_dense = np.concatenate([
-                nbr_dense[ts_list - 1][..., None],
-                (nbr_dense[ts_list - 1] - nbr_dense[ts_list - 4])[..., None],
-                (data[ts_list - 1] - nbr_dense[ts_list - 1])[..., None],
-                nbr_dense_cawt[ts_list - 1, :, 0:1]
+            # Threshold spatial features (thr=0.6)
+            X_sp_thr = np.concatenate([
+                nbr_thr[ts_list - 1][..., None],
+                (nbr_thr[ts_list - 1] - nbr_thr[ts_list - 4])[..., None],
+                (data_in[ts_list - 1] - nbr_thr[ts_list - 1])[..., None],
+                nbr_thr_cawt[ts_list - 1, :, 0:1]
             ], axis=-1).astype(np.float32)
 
-            X_full = np.concatenate([raw12, X_cawt, X_per, X_sp_k5], axis=-1)
-            X_no_cawt = np.concatenate([raw12, X_per, X_sp_k5], axis=-1)
+            X_full = np.concatenate([raw12, X_cawt, X_per, X_sp_def], axis=-1)
+            X_no_cawt = np.concatenate([raw12, X_per, X_sp_def], axis=-1)
             X_no_sp = np.concatenate([raw12, X_cawt, X_per], axis=-1)
-            X_no_per = np.concatenate([raw12, X_cawt, X_sp_k5], axis=-1)
-            X_dense_full = np.concatenate([raw12, X_cawt, X_per, X_sp_dense], axis=-1)
+            X_no_per = np.concatenate([raw12, X_cawt, X_sp_def], axis=-1)
+            X_thr_full = np.concatenate([raw12, X_cawt, X_per, X_sp_thr], axis=-1)
 
-            # --- Leakage comparison ---
+            # --- Leakage comparison (3 seeds for Raw-12, Raw-21, Window-DWT, CAWT-XGB; seed=42 for Leaky) ---
             res_leaky = fit_eval_xgb(X_leaky, y, ts_grid, tr_end, va_end, mask_zero, seed=42)
             res_wdwt = fit_eval_xgb(X_raw_wdwt, y, ts_grid, tr_end, va_end, mask_zero, seed=42)
             res_wdwt['prep_s'] = round(t_wdwt, 2)
+            res_raw21 = fit_eval_xgb(raw21, y, ts_grid, tr_end, va_end, mask_zero, seed=42)
 
-            # --- Multi-seed for Raw-XGB, CAWT-XGB, CAWT-PST ---
+            # --- Multi-seed (3 seeds) for Core Models AND All Ablation Variants (uniform protocol!) ---
             ms_raw, ms_cawt, ms_full = [], [], []
-            for sd in SEEDS:
-                ms_raw.append(fit_eval_xgb(raw12, y, ts_grid, tr_end, va_end, mask_zero, seed=sd))
-                ms_cawt.append(fit_eval_xgb(X_raw_cawt, y, ts_grid, tr_end, va_end, mask_zero, seed=sd))
-                ms_full.append(fit_eval_xgb(X_full, y, ts_grid, tr_end, va_end, mask_zero, seed=sd))
-
-            def agg(lst):
-                return {
-                    'mae_mean': float(np.mean([x['mae'] for x in lst])),
-                    'mae_std': float(np.std([x['mae'] for x in lst])),
-                    'rmse_mean': float(np.mean([x['rmse'] for x in lst])),
-                    'rmse_std': float(np.std([x['rmse'] for x in lst])),
-                    'mape_mean': float(np.mean([x['mape'] for x in lst])),
-                    'mape_std': float(np.std([x['mape'] for x in lst])),
-                    'time_s': float(np.mean([x['time_s'] for x in lst])),
-                }
+            ms_no_cawt, ms_no_sp, ms_no_per, ms_thr = [], [], [], []
+            for idx_sd, sd in enumerate(SEEDS):
+                m_inf = (idx_sd == 0 and hz == 3)
+                ms_raw.append(fit_eval_xgb(raw12, y, ts_grid, tr_end, va_end, mask_zero, seed=sd, measure_infer=m_inf))
+                ms_cawt.append(fit_eval_xgb(X_raw_cawt, y, ts_grid, tr_end, va_end, mask_zero, seed=sd, measure_infer=m_inf))
+                ms_full.append(fit_eval_xgb(X_full, y, ts_grid, tr_end, va_end, mask_zero, seed=sd, measure_infer=m_inf))
+                ms_no_cawt.append(fit_eval_xgb(X_no_cawt, y, ts_grid, tr_end, va_end, mask_zero, seed=sd))
+                ms_no_sp.append(fit_eval_xgb(X_no_sp, y, ts_grid, tr_end, va_end, mask_zero, seed=sd))
+                ms_no_per.append(fit_eval_xgb(X_no_per, y, ts_grid, tr_end, va_end, mask_zero, seed=sd))
+                ms_thr.append(fit_eval_xgb(X_thr_full, y, ts_grid, tr_end, va_end, mask_zero, seed=sd))
 
             res_raw_agg = agg(ms_raw)
             res_cawt_agg = agg(ms_cawt)
             res_full_agg = agg(ms_full)
+            res_ab_no_cawt = agg(ms_no_cawt)
+            res_ab_no_sp = agg(ms_no_sp)
+            res_ab_no_per = agg(ms_no_per)
+            res_ab_thr = agg(ms_thr)
 
-            # --- Linear & Deep baselines ---
+            # --- Linear baselines ---
             res_ridge = fit_eval_ridge(raw12, y, ts_grid, tr_end, va_end, mask_zero)
             res_cawt_ridge = fit_eval_ridge(X_raw_cawt, y, ts_grid, tr_end, va_end, mask_zero)
             res_full_ridge = fit_eval_ridge(X_full, y, ts_grid, tr_end, va_end, mask_zero)
-            res_lstm = fit_eval_rnn(raw12, y, ts_grid, tr_end, va_end, mask_zero, cell='lstm', seed=42)
-            res_gru = fit_eval_rnn(raw12, y, ts_grid, tr_end, va_end, mask_zero, cell='gru', seed=42)
-
-            # --- Ablations (seed=42) ---
-            res_ab_no_cawt = fit_eval_xgb(X_no_cawt, y, ts_grid, tr_end, va_end, mask_zero, seed=42)
-            res_ab_no_sp = fit_eval_xgb(X_no_sp, y, ts_grid, tr_end, va_end, mask_zero, seed=42)
-            res_ab_no_per = fit_eval_xgb(X_no_per, y, ts_grid, tr_end, va_end, mask_zero, seed=42)
-            res_ab_dense = fit_eval_xgb(X_dense_full, y, ts_grid, tr_end, va_end, mask_zero, seed=42)
 
             all_res['leakage'][name][hz_key] = {
-                'Raw-XGB': ms_raw[0],
+                'Raw-12-XGB': ms_raw[0],
+                'Raw-21-XGB': res_raw21,
                 'Offline-DWT-XGB [LEAKY]': res_leaky,
                 'Window-DWT-XGB [Causal]': res_wdwt,
                 'CAWT-XGB [Causal]': ms_cawt[0],
@@ -381,59 +419,61 @@ def main():
                 'Ridge': res_ridge,
                 'CAWT-Ridge': res_cawt_ridge,
                 'CAWT-PST-Ridge': res_full_ridge,
-                'LSTM': res_lstm,
-                'GRU': res_gru,
                 'XGBoost': res_raw_agg,
                 'CAWT-XGB': res_cawt_agg,
                 'CAWT-PST (Ours)': res_full_agg,
             }
             all_res['ablation'][name][hz_key] = {
-                'Raw-12': ms_raw[0],
-                '+CAWT': ms_cawt[0],
+                'Raw-12': res_raw_agg,
+                '+CAWT': res_cawt_agg,
                 '+CAWT+SparseSp (w/o Per)': res_ab_no_per,
                 '+CAWT+Per (w/o Sp)': res_ab_no_sp,
                 '+Per+SparseSp (w/o CAWT)': res_ab_no_cawt,
-                '+CAWT+Per+DenseSp(0.6)': res_ab_dense,
-                'CAWT-PST (Full)': ms_full[0],
+                '+CAWT+Per+ThrSp(0.6)': res_ab_thr,
+                'CAWT-PST (Full)': res_full_agg,
             }
 
             log(f"    [LEAKY] Offline-DWT  MAE={res_leaky['mae']:.3f}  RMSE={res_leaky['rmse']:.3f}  MAPE={res_leaky['mape']:.2f}%")
+            log(f"    Raw-21-XGB           MAE={res_raw21['mae']:.3f}  RMSE={res_raw21['rmse']:.3f}  MAPE={res_raw21['mape']:.2f}%")
             log(f"    HA                   MAE={res_ha['mae']:.3f}  RMSE={res_ha['rmse']:.3f}  MAPE={res_ha['mape']:.2f}%")
             log(f"    Ridge                MAE={res_ridge['mae']:.3f}  RMSE={res_ridge['rmse']:.3f}  MAPE={res_ridge['mape']:.2f}%")
             log(f"    CAWT-Ridge           MAE={res_cawt_ridge['mae']:.3f}  RMSE={res_cawt_ridge['rmse']:.3f}  MAPE={res_cawt_ridge['mape']:.2f}%")
-            log(f"    LSTM                 MAE={res_lstm['mae']:.3f}  RMSE={res_lstm['rmse']:.3f}  MAPE={res_lstm['mape']:.2f}% ({res_lstm['time_s']}s)")
-            log(f"    GRU                  MAE={res_gru['mae']:.3f}  RMSE={res_gru['rmse']:.3f}  MAPE={res_gru['mape']:.2f}% ({res_gru['time_s']}s)")
             log(f"    XGBoost (3-seed)     MAE={res_raw_agg['mae_mean']:.3f}±{res_raw_agg['mae_std']:.3f}  RMSE={res_raw_agg['rmse_mean']:.3f}  MAPE={res_raw_agg['mape_mean']:.2f}%")
             log(f"    Window-DWT [Causal]  MAE={res_wdwt['mae']:.3f}  RMSE={res_wdwt['rmse']:.3f}  (prep={res_wdwt['prep_s']}s)")
             log(f"    CAWT-XGB (3-seed)    MAE={res_cawt_agg['mae_mean']:.3f}±{res_cawt_agg['mae_std']:.3f}  RMSE={res_cawt_agg['rmse_mean']:.3f}  MAPE={res_cawt_agg['mape_mean']:.2f}%")
             log(f"    CAWT-PST (3-seed)    MAE={res_full_agg['mae_mean']:.3f}±{res_full_agg['mae_std']:.3f}  RMSE={res_full_agg['rmse_mean']:.3f}  MAPE={res_full_agg['mape_mean']:.2f}% ({res_full_agg['time_s']:.1f}s)")
-            log(f"    Ablation: w/o CAWT={res_ab_no_cawt['mae']:.3f} | w/o Sp={res_ab_no_sp['mae']:.3f} | w/o Per={res_ab_no_per['mae']:.3f} | DenseSp={res_ab_dense['mae']:.3f}")
+            log(f"    Ablation (3-seed):   w/o CAWT={res_ab_no_cawt['mae_mean']:.3f} | w/o Sp={res_ab_no_sp['mae_mean']:.3f} | w/o Per={res_ab_no_per['mae_mean']:.3f} | ThrSp={res_ab_thr['mae_mean']:.3f}")
 
-        # --- Parameter Sensitivity on 60min (where multi-scale & spatial effects are clearest) ---
+        # Record 3-horizon cumulative training time & single-step inference latency
+        all_res['timing'][name]['cawt_pst_1hz_s'] = round(all_res['main'][name]['15min']['CAWT-PST (Ours)']['time_s'], 2)
+        all_res['timing'][name]['cawt_pst_3hz_s'] = round(sum(all_res['main'][name][f'{h*5}min']['CAWT-PST (Ours)']['time_s'] for h in HORIZONS), 2)
+        all_res['timing'][name]['cawt_pst_infer_ms'] = round(all_res['main'][name]['15min']['CAWT-PST (Ours)'].get('infer_ms', 0.0), 3)
+
+        # --- Parameter Sensitivity on 60min ---
         log(f'\n  --- {name} | Parameter Sensitivity (60min) ---')
         hz = 12
         ts_list = np.arange(288, T - hz, STRIDE)
         ts_grid = np.broadcast_to(ts_list[:, None], (len(ts_list), N))
         y = data[ts_list + hz - 1]
-        raw12 = np.stack([data[ts_list - 12 + k] for k in range(12)], axis=-1).astype(np.float32)
+        raw12 = np.stack([data_in[ts_list - 12 + k] for k in range(12)], axis=-1).astype(np.float32)
 
         sens_J = {}
         for J_val in [1, 2, 3, 4, 5]:
-            c_j = cawt_decompose(data, J=J_val)
+            c_j = cawt_decompose(data_in, J=J_val)
             x_j = np.concatenate([raw12, extract_cawt_feats(c_j, ts_list, J=J_val)], axis=-1)
             r_j = fit_eval_xgb(x_j, y, ts_grid, tr_end, va_end, mask_zero, seed=42)
             sens_J[str(J_val)] = r_j
             log(f"    Sensitivity J={J_val}: MAE={r_j['mae']:.3f} RMSE={r_j['rmse']:.3f}")
 
-        # Sensitivity K on CAWT-PST (60min)
+        # Sensitivity K on CAWT-PST (60min) up to All (N-1)
         tod = (ts_list % 288)[:, None]
         tod_sin = np.broadcast_to(np.sin(2*np.pi*tod/288), (len(ts_list), N))[..., None]
         tod_cos = np.broadcast_to(np.cos(2*np.pi*tod/288), (len(ts_list), N))[..., None]
         dow = ((ts_list // 288) % 7)[:, None]
         dow_sin = np.broadcast_to(np.sin(2*np.pi*dow/7), (len(ts_list), N))[..., None]
         dow_cos = np.broadcast_to(np.cos(2*np.pi*dow/7), (len(ts_list), N))[..., None]
-        day_target = data[ts_list - 288 + hz - 1][..., None]
-        day_cur = data[ts_list - 288 - 1][..., None]
+        day_target = data_in[ts_list - 288 + hz - 1][..., None]
+        day_cur = data_in[ts_list - 288 - 1][..., None]
         day_delta = day_target - day_cur
         day_cawt_t = cawt4[ts_list - 288 + hz - 1, :, 0:1]
         node_mean = np.broadcast_to(tr_clean.mean(axis=0)[None, :], (len(ts_list), N))[..., None]
@@ -442,23 +482,24 @@ def main():
         X_cawt = extract_cawt_feats(cawt4, ts_list, J=4)
 
         sens_K = {}
-        for K_val in [0, 3, 5, 10, 20]:
+        for K_val in [0, 3, 5, 10, 20, 30, 50, 100, N - 1]:
+            k_label = 'All' if K_val == N - 1 else str(K_val)
             if K_val == 0:
                 x_k = np.concatenate([raw12, X_cawt, X_per], axis=-1)
             else:
-                ak, _, _ = build_sparse_adj(data[:tr_end], mask_zero=mask_zero, K=K_val)
-                nk = data @ ak.T
+                ak, _, _ = build_sparse_adj(data_in[:tr_end], mask_zero=False, K=K_val)
+                nk = data_in @ ak.T
                 nkc = cawt_decompose(nk, J=3)
                 x_sp = np.concatenate([
                     nk[ts_list - 1][..., None],
                     (nk[ts_list - 1] - nk[ts_list - 4])[..., None],
-                    (data[ts_list - 1] - nk[ts_list - 1])[..., None],
+                    (data_in[ts_list - 1] - nk[ts_list - 1])[..., None],
                     nkc[ts_list - 1, :, 0:1]
                 ], axis=-1).astype(np.float32)
                 x_k = np.concatenate([raw12, X_cawt, X_per, x_sp], axis=-1)
             r_k = fit_eval_xgb(x_k, y, ts_grid, tr_end, va_end, mask_zero, seed=42)
-            sens_K[str(K_val)] = r_k
-            log(f"    Sensitivity K={K_val}: MAE={r_k['mae']:.3f} RMSE={r_k['rmse']:.3f}")
+            sens_K[k_label] = r_k
+            log(f"    Sensitivity K={k_label}: MAE={r_k['mae']:.3f} RMSE={r_k['rmse']:.3f}")
 
         all_res['sensitivity'][name] = {'J': sens_J, 'K': sens_K}
 

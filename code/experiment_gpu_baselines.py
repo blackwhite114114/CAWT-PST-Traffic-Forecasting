@@ -1,15 +1,24 @@
 """
-GPU Deep Spatio-Temporal & Time-Series Baselines under the EXACT same protocol
-as experiment_causal_sci.py:
-  - METR-LA (all 207 nodes, masked y > 0)
+Fair GPU Deep Spatio-Temporal & Time-Series Baselines on RTX 2060:
+  - METR-LA (all 207 nodes, causal LOCF input, raw masked y > 0)
   - PeMS04 (all 307 nodes, speed channel)
-  - Chronological 6:2:2 split, HISTORY=12, HORIZONS=[3, 6, 12], STRIDE=12
-  - Strict zero future leakage (spatial graph & normalization built on training set ONLY)
-Models:
-  1. DLinear (Zeng et al., AAAI 2023)
-  2. CAWT-DLinear (our strictly causal CAWT front-end plugged into DLinear)
-  3. STGCN (Spatio-Temporal Graph Convolutional Network with train-only sparse graph)
-  4. Graph WaveNet (Dilated Gated TCN + Learnable Adaptive Adjacency Matrix)
+  - Chronological 6:2:2 split, HISTORY=12, HORIZONS=[3, 6, 12]
+  - Strict zero future leakage (LOCF, normalization & spatial graph on training set ONLY)
+
+Part A — Full-Data Fair Protocol (STRIDE=1 + Time-of-Day sin/cos channels):
+  1. LSTM (PyTorch GPU, full training data, NO subsampling cap)
+  2. GRU  (PyTorch GPU, full training data, NO subsampling cap)
+  3. DLinear (STRIDE=1 + ToD)
+  4. CAWT-DLinear (STRIDE=1 + ToD + CAWT)
+  5. STGCN (STRIDE=1 + ToD, train-only sparse Top-10 graph)
+  6. Graph WaveNet (STRIDE=1 + ToD, train-only sparse Top-10 + adaptive adjacency)
+
+Part B — Small-Sample Robustness Protocol (STRIDE=12 + Time-of-Day):
+  - STGCN (STRIDE=12 + ToD)
+  - Graph WaveNet (STRIDE=12 + ToD)
+
+All models are evaluated on the EXACT same test timestamps as experiment_causal_sci.py
+and report training time + single-step online inference latency (ms).
 """
 import os, sys, time, json, warnings
 warnings.filterwarnings('ignore')
@@ -31,7 +40,7 @@ OUT_JSON = os.path.join(RES_DIR, 'result_gpu_baselines.json')
 
 HISTORY = 12
 HORIZONS = [3, 6, 12]
-STRIDE = 12
+TEST_STRIDE = 12
 TR, VA = 0.6, 0.8
 SEED = 42
 
@@ -48,6 +57,20 @@ def set_seed(seed=42):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+def causal_locf(data, tr_end):
+    """Strictly causal LOCF for missing zeros on input features ONLY."""
+    T, N = data.shape
+    tr = data[:tr_end]
+    valid_cnt = (tr > 1e-3).sum(0)
+    col_mean = np.where(valid_cnt > 0, tr.sum(0) / np.maximum(valid_cnt, 1), 0.0).astype(np.float32)
+    out = data.astype(np.float32).copy()
+    cur = col_mean.copy()
+    for t in range(T):
+        v = out[t] > 1e-3
+        cur = np.where(v, out[t], cur)
+        out[t] = cur
+    return out
 
 def masked_metrics(yt, yp, mask_zero=True):
     m = (yt > 1e-3) if mask_zero else np.ones_like(yt, dtype=bool)
@@ -106,6 +129,26 @@ def load_data(name):
     else:
         d = np.load(os.path.join(DATA_DIR, 'pems04.npz'), allow_pickle=True)
         return (d['data'][:, :, 2].astype(np.float32) / float(d['scale'])), False
+
+# ==============================================================================
+# Model 0: Shared PyTorch GPU LSTM / GRU (Full Training Data, NO Subsampling)
+# ==============================================================================
+class SharedRNNNet(nn.Module):
+    def __init__(self, in_c=3, hid_c=64, pred_len=12, cell='lstm'):
+        super().__init__()
+        rnn_cls = nn.LSTM if cell == 'lstm' else nn.GRU
+        self.rnn = rnn_cls(input_size=in_c, hidden_size=hid_c, num_layers=1, batch_first=True)
+        self.head = nn.Linear(hid_c, pred_len)
+
+    def forward(self, x):
+        # x: (B, T, N, C) -> (B*N, T, C)
+        B, T, N, C = x.shape
+        xf = x.permute(0, 2, 1, 3).reshape(B * N, T, C)
+        h_seq, _ = self.rnn(xf)
+        delta = self.head(h_seq[:, -1, :])  # (B*N, pred_len)
+        last_speed = xf[:, -1, 0:1]         # residual anchor on normalized speed
+        out = (last_speed + delta).reshape(B, N, -1).permute(0, 2, 1)  # (B, pred_len, N)
+        return out
 
 # ==============================================================================
 # Model 1: DLinear (Trend-Seasonal Decomposition Linear Model)
@@ -289,98 +332,154 @@ def train_and_eval(model, X_tr, Y_tr, X_va, Y_va, X_te, Y_te, mean, std, mask_ze
             te_preds.append((model(xb) * std + mean).cpu().numpy())
     te_pred = np.concatenate(te_preds, axis=0)  # (M_te, 12, N)
 
+    # Measure single-step online inference latency (1 timestamp, all N nodes)
+    x_one = torch.tensor(X_te[:1], dtype=torch.float32, device=device)
+    with torch.no_grad():
+        for _ in range(20):
+            _ = model(x_one)
+        if device.type == 'cuda':
+            torch.cuda.synchronize()
+        t_inf0 = time.perf_counter()
+        n_rep = 100
+        for _ in range(n_rep):
+            _ = model(x_one)
+        if device.type == 'cuda':
+            torch.cuda.synchronize()
+        infer_ms = round((time.perf_counter() - t_inf0) * 1000.0 / n_rep, 3)
+
     res = {}
     for hz in HORIZONS:
         m = masked_metrics(Y_te[:, hz - 1, :].reshape(-1), te_pred[:, hz - 1, :].reshape(-1), mask_zero=mask_zero)
         m['time_s'] = round(elapsed, 2)
+        m['infer_ms'] = infer_ms
         res[f'{hz*5}min'] = m
     return res
 
-def build_seq_samples(feat_3d, raw_2d, ts_list, tr_end, va_end):
+def build_seq_samples(feat_3d, raw_2d, ts_tr_va, ts_te, tr_end, va_end):
     """
     feat_3d: (T, N, C), raw_2d: (T, N)
-    Returns X:(M, 12, N, C), Y:(M, 12, N), splits matching ts_list < tr_end, [tr_end, va_end), >= va_end
+    Train/Val use ts_tr_va (STRIDE=1 or STRIDE=12); Test ALWAYS uses ts_te (TEST_STRIDE=12)
+    so test evaluation is 100% identical to experiment_causal_sci.py.
     """
-    X = np.stack([feat_3d[ts_list - HISTORY + k] for k in range(HISTORY)], axis=1).astype(np.float32)
-    Y = np.stack([raw_2d[ts_list + k] for k in range(12)], axis=1).astype(np.float32)
-    mtr = ts_list < tr_end
-    mva = (ts_list >= tr_end) & (ts_list < va_end)
-    mte = ts_list >= va_end
-    return (X[mtr], Y[mtr]), (X[mva], Y[mva]), (X[mte], Y[mte])
+    def slice_ts(ts):
+        X = np.stack([feat_3d[ts - HISTORY + k] for k in range(HISTORY)], axis=1).astype(np.float32)
+        Y = np.stack([raw_2d[ts + k] for k in range(12)], axis=1).astype(np.float32)
+        return X, Y
+
+    ts_tr = ts_tr_va[ts_tr_va < tr_end]
+    ts_va = ts_tr_va[(ts_tr_va >= tr_end) & (ts_tr_va < va_end)]
+    ts_t = ts_te[ts_te >= va_end]
+    return slice_ts(ts_tr), slice_ts(ts_va), slice_ts(ts_t)
 
 def main():
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'
     log('=' * 78)
-    log(f'GPU Deep Spatio-Temporal & Time-Series Baselines | Device: {device} ({gpu_name})')
-    log(f'Start: {time.strftime("%Y-%m-%d %H:%M:%S")} | STRIDE={STRIDE} | SEED={SEED}')
+    log(f'Fair GPU Deep Baselines (STRIDE=1 + ToD & STRIDE=12 + ToD) | Device: {device} ({gpu_name})')
+    log(f'Start: {time.strftime("%Y-%m-%d %H:%M:%S")} | SEED={SEED}')
     log('=' * 78)
 
-    all_res = {}
+    all_res = {'stride1_tod': {}, 'stride12_tod': {}}
     for name in ['METR-LA', 'PeMS04']:
         data, mask_zero = load_data(name)
         T, N = data.shape
         tr_end, va_end = int(T * TR), int(T * VA)
         log(f'\n>>> Dataset: {name} | Shape={data.shape} | mask_zero={mask_zero}')
 
+        # Strictly causal LOCF on input features ONLY (raw data kept for labels & masked eval)
+        data_in = causal_locf(data, tr_end) if mask_zero else data
+
         # Normalization strictly on training set
-        tr_raw = data[:tr_end]
-        if mask_zero:
-            valid = tr_raw[tr_raw > 1e-3]
-            mean, std = float(valid.mean()), float(valid.std() + 1e-6)
-        else:
-            mean, std = float(tr_raw.mean()), float(tr_raw.std() + 1e-6)
+        tr_in = data_in[:tr_end]
+        mean, std = float(tr_in.mean()), float(tr_in.std() + 1e-6)
 
-        # Build sparse adjacency strictly on training set
-        adj = build_sparse_adj(tr_raw, mask_zero=mask_zero, K=10)
+        # Build sparse Top-10 adjacency strictly on training set
+        adj = build_sparse_adj(tr_in, mask_zero=False, K=10)
 
-        # Timestamps matching experiment_causal_sci.py (t >= 288, up to T-12, stride=12)
-        ts_list = np.arange(288, T - 12, STRIDE)
+        # Time-of-Day sin/cos channels (24h = 288 steps)
+        t_idx = np.arange(T, dtype=np.float32)[:, None]
+        tod_sin = np.broadcast_to(np.sin(2.0 * np.pi * (t_idx % 288.0) / 288.0), (T, N))[..., None].astype(np.float32)
+        tod_cos = np.broadcast_to(np.cos(2.0 * np.pi * (t_idx % 288.0) / 288.0), (T, N))[..., None].astype(np.float32)
 
-        # Raw 1-channel normalized input (replace 0 with mean in input for METR-LA stability, or standardize directly)
-        raw_norm = ((data - mean) / std)[..., None]
+        raw_norm = ((data_in - mean) / std)[..., None].astype(np.float32)
+        feat_tod = np.concatenate([raw_norm, tod_sin, tod_cos], axis=-1)  # 3 channels
 
         # CAWT 5-channel normalized input (strictly causal)
-        cawt4 = cawt_decompose(data, J=4)  # (T, N, 5)
+        cawt4 = cawt_decompose(data_in, J=4)  # (T, N, 5)
         cawt_tr = cawt4[:tr_end]
         c_mean = cawt_tr.mean(axis=(0, 1), keepdims=True)
         c_std = cawt_tr.std(axis=(0, 1), keepdims=True) + 1e-6
-        cawt_norm = (cawt4 - c_mean) / c_std
-        raw_cawt_norm = np.concatenate([raw_norm, cawt_norm], axis=-1)  # 6 channels
+        cawt_norm = ((cawt4 - c_mean) / c_std).astype(np.float32)
+        feat_tod_cawt = np.concatenate([feat_tod, cawt_norm], axis=-1)  # 8 channels
 
-        (Xtr_r, Ytr_r), (Xva_r, Yva_r), (Xte_r, Yte_r) = build_seq_samples(raw_norm, data, ts_list, tr_end, va_end)
-        (Xtr_c, Ytr_c), (Xva_c, Yva_c), (Xte_c, Yte_c) = build_seq_samples(raw_cawt_norm, data, ts_list, tr_end, va_end)
-        log(f'  Samples: train={len(Xtr_r)}, val={len(Xva_r)}, test={len(Xte_r)}')
+        ts_s1 = np.arange(288, T - 12, 1)
+        ts_s12 = np.arange(288, T - 12, TEST_STRIDE)
 
-        all_res[name] = {}
+        # ---- Part A: Full-Data Fair Protocol (STRIDE=1 + ToD) ----
+        (Xtr, Ytr), (Xva, Yva), (Xte, Yte) = build_seq_samples(feat_tod, data, ts_s1, ts_s12, tr_end, va_end)
+        (Xtr_c, Ytr_c), (Xva_c, Yva_c), (Xte_c, Yte_c) = build_seq_samples(feat_tod_cawt, data, ts_s1, ts_s12, tr_end, va_end)
+        log(f'  [Part A: STRIDE=1 + ToD] Samples: train={len(Xtr)}, val={len(Xva)}, test={len(Xte)}')
 
-        # 1. DLinear
+        all_res['stride1_tod'][name] = {}
+
+        # 1. LSTM (GPU, full training data)
         set_seed(SEED)
-        m1 = DLinearNet(seq_len=HISTORY, pred_len=12, in_channels=1, kernel_size=3)
-        r1 = train_and_eval(m1, Xtr_r, Ytr_r, Xva_r, Yva_r, Xte_r, Yte_r, mean, std, mask_zero, device, epochs=60, batch_size=32, lr=5e-3)
-        all_res[name]['DLinear'] = r1
-        log(f"  DLinear       | 15m={r1['15min']['mae']:.3f}/{r1['15min']['rmse']:.3f} | 30m={r1['30min']['mae']:.3f}/{r1['30min']['rmse']:.3f} | 60m={r1['60min']['mae']:.3f}/{r1['60min']['rmse']:.3f} ({r1['15min']['time_s']}s)")
+        m_lstm = SharedRNNNet(in_c=3, hid_c=64, pred_len=12, cell='lstm')
+        r_lstm = train_and_eval(m_lstm, Xtr, Ytr, Xva, Yva, Xte, Yte, mean, std, mask_zero, device, epochs=40, batch_size=64, lr=2e-3, patience=8)
+        all_res['stride1_tod'][name]['LSTM'] = r_lstm
+        log(f"  LSTM (GPU,S=1)      | 15m={r_lstm['15min']['mae']:.3f}/{r_lstm['15min']['rmse']:.3f} | 30m={r_lstm['30min']['mae']:.3f}/{r_lstm['30min']['rmse']:.3f} | 60m={r_lstm['60min']['mae']:.3f}/{r_lstm['60min']['rmse']:.3f} ({r_lstm['15min']['time_s']}s, {r_lstm['15min']['infer_ms']}ms)")
 
-        # 2. CAWT-DLinear (plug-and-play test on deep time-series model)
+        # 2. GRU (GPU, full training data)
         set_seed(SEED)
-        m2 = DLinearNet(seq_len=HISTORY, pred_len=12, in_channels=6, kernel_size=3)
-        r2 = train_and_eval(m2, Xtr_c, Ytr_c, Xva_c, Yva_c, Xte_c, Yte_c, mean, std, mask_zero, device, epochs=60, batch_size=32, lr=3e-3)
-        all_res[name]['CAWT-DLinear'] = r2
-        log(f"  CAWT-DLinear  | 15m={r2['15min']['mae']:.3f}/{r2['15min']['rmse']:.3f} | 30m={r2['30min']['mae']:.3f}/{r2['30min']['rmse']:.3f} | 60m={r2['60min']['mae']:.3f}/{r2['60min']['rmse']:.3f} ({r2['15min']['time_s']}s)")
+        m_gru = SharedRNNNet(in_c=3, hid_c=64, pred_len=12, cell='gru')
+        r_gru = train_and_eval(m_gru, Xtr, Ytr, Xva, Yva, Xte, Yte, mean, std, mask_zero, device, epochs=40, batch_size=64, lr=2e-3, patience=8)
+        all_res['stride1_tod'][name]['GRU'] = r_gru
+        log(f"  GRU (GPU,S=1)       | 15m={r_gru['15min']['mae']:.3f}/{r_gru['15min']['rmse']:.3f} | 30m={r_gru['30min']['mae']:.3f}/{r_gru['30min']['rmse']:.3f} | 60m={r_gru['60min']['mae']:.3f}/{r_gru['60min']['rmse']:.3f} ({r_gru['15min']['time_s']}s, {r_gru['15min']['infer_ms']}ms)")
 
-        # 3. STGCN
+        # 3. DLinear (GPU, STRIDE=1 + ToD)
         set_seed(SEED)
-        m3 = STGCNNet(num_nodes=N, in_c=1, hid_c=32, pred_len=12, adj=adj)
-        r3 = train_and_eval(m3, Xtr_r, Ytr_r, Xva_r, Yva_r, Xte_r, Yte_r, mean, std, mask_zero, device, epochs=60, batch_size=32, lr=2e-3)
-        all_res[name]['STGCN'] = r3
-        log(f"  STGCN         | 15m={r3['15min']['mae']:.3f}/{r3['15min']['rmse']:.3f} | 30m={r3['30min']['mae']:.3f}/{r3['30min']['rmse']:.3f} | 60m={r3['60min']['mae']:.3f}/{r3['60min']['rmse']:.3f} ({r3['15min']['time_s']}s)")
+        m1 = DLinearNet(seq_len=HISTORY, pred_len=12, in_channels=3, kernel_size=3)
+        r1 = train_and_eval(m1, Xtr, Ytr, Xva, Yva, Xte, Yte, mean, std, mask_zero, device, epochs=50, batch_size=64, lr=5e-3, patience=8)
+        all_res['stride1_tod'][name]['DLinear'] = r1
+        log(f"  DLinear (S=1+ToD)   | 15m={r1['15min']['mae']:.3f}/{r1['15min']['rmse']:.3f} | 30m={r1['30min']['mae']:.3f}/{r1['30min']['rmse']:.3f} | 60m={r1['60min']['mae']:.3f}/{r1['60min']['rmse']:.3f} ({r1['15min']['time_s']}s, {r1['15min']['infer_ms']}ms)")
 
-        # 4. Graph WaveNet
+        # 4. CAWT-DLinear (GPU, STRIDE=1 + ToD + CAWT)
         set_seed(SEED)
-        m4 = GraphWaveNet(num_nodes=N, in_c=1, hid_c=32, skip_c=64, pred_len=12, adj=adj, emb_dim=10)
-        r4 = train_and_eval(m4, Xtr_r, Ytr_r, Xva_r, Yva_r, Xte_r, Yte_r, mean, std, mask_zero, device, epochs=60, batch_size=32, lr=2e-3)
-        all_res[name]['GraphWaveNet'] = r4
-        log(f"  GraphWaveNet  | 15m={r4['15min']['mae']:.3f}/{r4['15min']['rmse']:.3f} | 30m={r4['30min']['mae']:.3f}/{r4['30min']['rmse']:.3f} | 60m={r4['60min']['mae']:.3f}/{r4['60min']['rmse']:.3f} ({r4['15min']['time_s']}s)")
+        m2 = DLinearNet(seq_len=HISTORY, pred_len=12, in_channels=8, kernel_size=3)
+        r2 = train_and_eval(m2, Xtr_c, Ytr_c, Xva_c, Yva_c, Xte_c, Yte_c, mean, std, mask_zero, device, epochs=50, batch_size=64, lr=3e-3, patience=8)
+        all_res['stride1_tod'][name]['CAWT-DLinear'] = r2
+        log(f"  CAWT-DLinear (S=1)  | 15m={r2['15min']['mae']:.3f}/{r2['15min']['rmse']:.3f} | 30m={r2['30min']['mae']:.3f}/{r2['30min']['rmse']:.3f} | 60m={r2['60min']['mae']:.3f}/{r2['60min']['rmse']:.3f} ({r2['15min']['time_s']}s, {r2['15min']['infer_ms']}ms)")
+
+        # 5. STGCN (GPU, STRIDE=1 + ToD)
+        set_seed(SEED)
+        m3 = STGCNNet(num_nodes=N, in_c=3, hid_c=32, pred_len=12, adj=adj)
+        r3 = train_and_eval(m3, Xtr, Ytr, Xva, Yva, Xte, Yte, mean, std, mask_zero, device, epochs=50, batch_size=64, lr=2e-3, patience=8)
+        all_res['stride1_tod'][name]['STGCN'] = r3
+        log(f"  STGCN (S=1+ToD)     | 15m={r3['15min']['mae']:.3f}/{r3['15min']['rmse']:.3f} | 30m={r3['30min']['mae']:.3f}/{r3['30min']['rmse']:.3f} | 60m={r3['60min']['mae']:.3f}/{r3['60min']['rmse']:.3f} ({r3['15min']['time_s']}s, {r3['15min']['infer_ms']}ms)")
+
+        # 6. Graph WaveNet (GPU, STRIDE=1 + ToD)
+        set_seed(SEED)
+        m4 = GraphWaveNet(num_nodes=N, in_c=3, hid_c=32, skip_c=64, pred_len=12, adj=adj, emb_dim=10)
+        r4 = train_and_eval(m4, Xtr, Ytr, Xva, Yva, Xte, Yte, mean, std, mask_zero, device, epochs=50, batch_size=64, lr=2e-3, patience=8)
+        all_res['stride1_tod'][name]['GraphWaveNet'] = r4
+        log(f"  GraphWaveNet (S=1)  | 15m={r4['15min']['mae']:.3f}/{r4['15min']['rmse']:.3f} | 30m={r4['30min']['mae']:.3f}/{r4['30min']['rmse']:.3f} | 60m={r4['60min']['mae']:.3f}/{r4['60min']['rmse']:.3f} ({r4['15min']['time_s']}s, {r4['15min']['infer_ms']}ms)")
+
+        # ---- Part B: Small-Sample Robustness Protocol (STRIDE=12 + ToD) ----
+        (Xtr12, Ytr12), (Xva12, Yva12), (Xte12, Yte12) = build_seq_samples(feat_tod, data, ts_s12, ts_s12, tr_end, va_end)
+        log(f'  [Part B: STRIDE=12 + ToD] Samples: train={len(Xtr12)}, val={len(Xva12)}, test={len(Xte12)}')
+        all_res['stride12_tod'][name] = {}
+
+        set_seed(SEED)
+        m3_s12 = STGCNNet(num_nodes=N, in_c=3, hid_c=32, pred_len=12, adj=adj)
+        r3_s12 = train_and_eval(m3_s12, Xtr12, Ytr12, Xva12, Yva12, Xte12, Yte12, mean, std, mask_zero, device, epochs=60, batch_size=32, lr=2e-3, patience=10)
+        all_res['stride12_tod'][name]['STGCN'] = r3_s12
+        log(f"  STGCN (S=12+ToD)    | 15m={r3_s12['15min']['mae']:.3f}/{r3_s12['15min']['rmse']:.3f} | 30m={r3_s12['30min']['mae']:.3f}/{r3_s12['30min']['rmse']:.3f} | 60m={r3_s12['60min']['mae']:.3f}/{r3_s12['60min']['rmse']:.3f} ({r3_s12['15min']['time_s']}s)")
+
+        set_seed(SEED)
+        m4_s12 = GraphWaveNet(num_nodes=N, in_c=3, hid_c=32, skip_c=64, pred_len=12, adj=adj, emb_dim=10)
+        r4_s12 = train_and_eval(m4_s12, Xtr12, Ytr12, Xva12, Yva12, Xte12, Yte12, mean, std, mask_zero, device, epochs=60, batch_size=32, lr=2e-3, patience=10)
+        all_res['stride12_tod'][name]['GraphWaveNet'] = r4_s12
+        log(f"  GraphWaveNet (S=12) | 15m={r4_s12['15min']['mae']:.3f}/{r4_s12['15min']['rmse']:.3f} | 30m={r4_s12['30min']['mae']:.3f}/{r4_s12['30min']['rmse']:.3f} | 60m={r4_s12['60min']['mae']:.3f}/{r4_s12['60min']['rmse']:.3f} ({r4_s12['15min']['time_s']}s)")
 
     with open(OUT_JSON, 'w', encoding='utf-8') as f:
         json.dump(all_res, f, indent=2, ensure_ascii=False)
