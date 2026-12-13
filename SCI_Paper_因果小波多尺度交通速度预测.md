@@ -1,6 +1,6 @@
-# 非因果小波分解泄漏分析与严格因果多尺度短时交通速度预测框架
+# 揭示非因果小波泄漏：一种严格因果多尺度时空交通速度预测框架
 
-**Exposing Non-Causal Wavelet Leakage and Building a Strictly Causal Multi-Scale Framework for Short-Term Traffic Speed Forecasting**
+**Exposing Non-Causal Wavelet Leakage: A Strictly Causal Multi-Scale Spatio-Temporal Framework for Traffic Speed Forecasting**
 
 ---
 
@@ -203,15 +203,15 @@ $$
 输入：历史交通速度矩阵 X ∈ R^{T×N}，CAWT 层数 J=4，近邻数 K=20，预测步长 H
 输出：测试集预测结果 Ŷ
 1: 按时间顺序以 6:2:2 划分训练/验证/测试时间边界 (T_tr, T_va)
-2: 若存在传感器缺失零值，仅对输入特征执行严格因果 LOCF 前向填充（首步用训练集列均值初始化）；标签 y 保持原始值
-3: 对因果填充后的输入序列按式(3)–(4) 执行严格因果 CAWT 分解（仅依赖 τ ≤ t，零未来泄漏）
-4: 仅使用训练集统计节点先验 (μ^tr, σ^tr) 并按式(8) 构建稀疏 Top-K 邻接矩阵 Ã_K
+2: 若存在传感器缺失零值，仅对输入序列执行严格因果 LOCF 前向填充（首步以训练集列均值初始化）得到输入矩阵 X_in（否则 X_in = X）；标签 y 保持原始值
+3: 对 X_in 按式(3)–(4) 执行严格因果 CAWT 分解（仅依赖 τ ≤ t，零未来泄漏）
+4: 仅使用训练集 X_in[1:T_tr] 统计节点先验 (μ^tr, σ^tr) 并按式(8) 构建稀疏 Top-K 邻接矩阵 Ã_K
 5: 计算邻域序列 X̄ = X_in Ã_K^T 并执行 3 层因果 CAWT 分解
 6: for 每个样本时刻 t 与节点 n do
 7:   仅访问 τ ≤ t-1 构造 Raw-12、CAWT（式(6)）、日周期（式(7)）与稀疏空间特征（式(9)）
 8:   拼接得到跨尺度特征向量 F_{t,n}
 9: end for
-10: 在训练集有效样本上以 L1 损失训练 XGBoost，在验证集上监控 MAE 执行早停
+10: 在训练集有效样本上以 L1 损失（式(10)）训练 XGBoost，在验证集上监控 MAE 执行早停
 11: 在测试集上预测并返回 Ŷ
 ```
 
