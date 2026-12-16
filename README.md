@@ -1,85 +1,91 @@
-# CAWT-PST-Traffic-Forecasting
+# CAWT-PST: Traffic Speed Forecasting with Strictly Causal Wavelet Features
 
-Official implementation and reproducible experimental suite for the paper:
+Official implementation and reproducible experimental suite for the manuscript submitted to *The Journal of Supercomputing*:
 
-> **Exposing Non-Causal Wavelet Leakage and Building a Strictly Causal Multi-Scale Framework for Short-Term Traffic Speed Forecasting**  
-> **非因果小波分解泄漏分析与严格因果多尺度短时交通速度预测框架**
+> **Exposing Non-Causal Wavelet Leakage: A Strictly Causal and Computationally Efficient Multi-Scale Framework for Traffic Speed Forecasting**
 
----
+## Overview
 
-## Highlights
+This repository provides the code, data, figures, and raw result logs needed to reproduce every experiment reported in the paper. The study makes three contributions:
 
-- **Exposing Data Leakage**: Quantifies look-ahead bias caused by non-causal offline DWT preprocessing (`9.9%–38.5%` inflated MAE drops on full-network METR-LA and PeMS04, collapsing to `0.1%–1.8%` under strictly causal windowed DWT).
-- **Causal À Trous Wavelet Transform (CAWT)**: Strictly one-sided, exact-reconstruction multi-resolution front-end with zero right-boundary artifacts and $O(J)$ incremental online updates (`0.22–0.32 s` for all 207/307 sensors).
-- **CAWT-PST Framework**: Integrates short-term CAWT (`5–80 min`), causal diurnal periodic anchoring (`24 h`), and a training-only sparse Top-$K$ spatial graph into L1-regularized XGBoost.
-- **Strong Accuracy–Efficiency Trade-off**: Runs purely on CPU (`17.7–24.3 s`), outperforms GPU-trained `DLinear` and `STGCN` across both datasets, beats GPU-trained `Graph WaveNet` across all horizons on PeMS04 (`3.1%–6.0%` lower MAE, `5.5–5.7×` faster), and even surpasses leaky offline DWT at the `60-min` horizon.
+1. **Quantifying non-causal DWT leakage.** Full-series offline DWT with bidirectional filters leaks future observations into input features, fabricating **14.5%–38.4% MAE reductions**; under strictly causal windowed DWT the real gain collapses to **0.1%–1.8%**.
+2. **Causal À Trous Wavelet Transform (CAWT).** A one-sided, undecimated wavelet front-end with zero future leakage, exact invertibility, no right-boundary artifacts, and O(J) per-node online updates.
+3. **CAWT-PST framework.** CAWT fused with causal diurnal anchoring and a training-only sparse Top-K spatial graph, fed to an L1-loss XGBoost predictor. The CPU-only model achieves the reported accuracy–efficiency trade-off against full-data GPU baselines.
 
----
-
-## Main Results (Full Nodes, Strictly Zero Leakage)
-
-| Method | Device | METR-LA 15m / 30m / 60m MAE (mph) | PeMS04 15m / 30m / 60m MAE (mph) |
-|--------|--------|-----------------------------------|----------------------------------|
-| HA | CPU | 5.013 / 5.855 / 7.341 | 2.025 / 2.401 / 2.956 |
-| Ridge | CPU | 4.239 / 5.274 / 6.857 | 1.713 / 2.197 / 2.844 |
-| DLinear | GPU | 3.904 / 4.792 / 6.294 | 1.662 / 2.096 / 2.644 |
-| GRU | CPU | 3.760 / 4.632 / 6.115 | 1.618 / 2.066 / 2.667 |
-| STGCN | GPU | 3.141 / 3.805 / 4.782 | 1.586 / 1.958 / 2.447 |
-| XGBoost | CPU | 3.114 / 3.890 / 4.975 | 1.549 / 1.967 / 2.502 |
-| Graph WaveNet | GPU | **2.884** / **3.372** / **4.054** | 1.453 / 1.785 / 2.198 |
-| **CAWT-PST (Ours)** | **CPU** | 2.924 / 3.449 / 4.070 *(60m RMSE 7.857)* | **1.408** / **1.719** / **2.066** |
-| *Offline-DWT [LEAKY ref.]* | *CPU* | *2.312 / 3.093 / 4.481* | *0.953 / 1.387 / 2.139* |
-
----
+All preprocessing — normalization, LOCF imputation, wavelet decomposition, and spatial graph construction — obeys a strict causality constraint: no feature at time *t* uses any observation at time ≥ *t*. Ground-truth labels and evaluation masks are left unmodified.
 
 ## Repository Structure
 
 ```text
 CAWT-PST-Traffic-Forecasting/
-├── SCI_Paper_因果小波多尺度交通速度预测.md   # Main manuscript (with English abstract & highlights)
 ├── code/
-│   ├── experiment_causal_sci.py            # Main leakage, benchmark, ablation & sensitivity experiments
-│   ├── experiment_gpu_baselines.py         # PyTorch GPU baselines (DLinear, STGCN, Graph WaveNet)
-│   ├── dl_univariate.py                    # Univariate shared LSTM/GRU implementation
-│   ├── make_figures_sci.py                 # Generate Fig. 1–3 & Fig. 5 (300 DPI)
-│   └── make_fig5_fig6.py                   # Generate Fig. 4 & Fig. 6 (300 DPI)
+│   ├── experiment_causal_sci.py       # Main experiments: leakage quantification, causal baselines,
+│   │                                  # CAWT-PST benchmark, ablation, J/K sensitivity, timing (CPU)
+│   ├── experiment_gpu_baselines.py    # GPU deep baselines: LSTM, GRU, DLinear, CAWT-DLinear,
+│   │                                  # STGCN, Graph WaveNet (STRIDE=1 and STRIDE=12 protocols)
+│   ├── dl_univariate.py               # Shared univariate NumPy LSTM/GRU implementation
+│   ├── make_figures_sci.py            # Regenerate figures from raw result logs (framework,
+│   │                                  # leakage mechanism, main comparison, sensitivity)
+│   └── make_fig5_fig6.py              # Regenerate qualitative forecast curves and the
+│                                      # accuracy–efficiency Pareto / feature-importance figures
 ├── data/
-│   ├── metr-la.npz                         # METR-LA (207 nodes, 5-min speed)
-│   ├── pems04.npz                          # PeMS04 (307 nodes, 5-min speed channel)
-│   └── adj_pems04.npy                      # PeMS04 adjacency matrix
+│   ├── metr-la.npz                    # METR-LA: 207 sensors, 5-min average speed
+│   ├── pems04.npz                     # PeMS04: 307 sensors, 5-min speed channel
+│   └── adj_pems04.npy                 # PeMS04 sensor adjacency matrix
 ├── results/
-│   ├── result_causal_sci.json              # Full CPU/causal experiment outputs (3 seeds)
-│   ├── result_gpu_baselines.json           # Full GPU deep baseline outputs
-│   └── result_gpu_baselines.txt            # GPU experiment log
-├── figures/                                # 6 publication-ready 300 DPI figures
+│   ├── result_causal_sci.json         # Raw outputs: all CPU/causal experiments, 3 seeds
+│   ├── result_causal_sci.txt          # Human-readable run log
+│   ├── result_gpu_baselines.json      # Raw outputs: GPU deep baselines
+│   └── result_gpu_baselines.txt       # Human-readable GPU run log
+├── figures/                           # Six publication-ready figures (300 DPI)
 ├── requirements.txt
-└── .gitignore
+└── README.md
 ```
 
----
+## Reproducing the Experiments
 
-## Quick Start
+### 1. Environment
 
 ```bash
-# 1. Create virtual environment and install dependencies
 python -m venv .venv
-# Windows: .venv\Scripts\activate  |  Linux/macOS: source .venv/bin/activate
+# Windows:   .venv\Scripts\activate
+# Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
+```
 
-# 2. Run main strictly causal experiments (CPU)
+The CPU experiments (`experiment_causal_sci.py`) need only NumPy, SciPy, scikit-learn, XGBoost, and PyWavelets. PyTorch (`torch>=2.4`) is required only for the GPU baselines and is optional otherwise.
+
+### 2. Main experiments (CPU)
+
+```bash
 python code/experiment_causal_sci.py
+```
 
-# 3. Run GPU deep spatio-temporal baselines (requires PyTorch + CUDA)
+Reproduces the leakage quantification, strictly causal baselines, CAWT-PST full-network benchmark, three-seed ablation, J/K sensitivity, and runtime measurements. Outputs are written to `results/result_causal_sci.{json,txt}`.
+
+### 3. GPU deep baselines (optional, CUDA)
+
+```bash
 python code/experiment_gpu_baselines.py
+```
 
-# 4. Regenerate all 6 publication-quality 300 DPI figures
+Reproduces the LSTM, GRU, DLinear, CAWT-DLinear, STGCN and Graph WaveNet baselines under the full-data STRIDE=1 + time-of-day protocol and the reduced STRIDE=12 protocol. Outputs are written to `results/result_gpu_baselines.{json,txt}`.
+
+### 4. Figures
+
+```bash
 python code/make_figures_sci.py
 python code/make_fig5_fig6.py
 ```
 
----
+Both scripts read the raw result logs in `results/` and write the six figures to `figures/`. Run steps 2 and 3 first so the logs reflect the current environment.
 
-## Data & License
+## Data
 
-- **Datasets**: METR-LA and PeMS04 are public traffic benchmark datasets.
-- **Reproducibility**: All preprocessing, normalization, and Top-$K$ spatial graph construction strictly adhere to $\tau \le t-1$ (or training-set-only) causality constraints.
+METR-LA and PeMS04 are public traffic-forecasting benchmarks. Both are split chronologically 6:2:2 into training, validation, and test sets; the history window is 12 steps (1 h) and the forecasting horizons are 3, 6, and 12 steps (15, 30, and 60 min). MAPE computation excludes near-zero ground-truth speeds, and METR-LA zero-valued sensor dropouts are masked out of both training targets and evaluation.
+
+## Citation
+
+If you use this code or the CAWT-PST framework, please cite the corresponding manuscript:
+
+> Guanglan Gao, Chaoyun Wang. *Exposing Non-Causal Wavelet Leakage: A Strictly Causal and Computationally Efficient Multi-Scale Framework for Traffic Speed Forecasting.* Submitted to The Journal of Supercomputing.

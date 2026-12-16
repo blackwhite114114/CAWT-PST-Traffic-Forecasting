@@ -38,71 +38,108 @@ plt.rcParams.update({
 # Fig 1: Non-Causal Leakage vs Strictly Causal CAWT-PST Framework
 # ==============================================================================
 def make_fig1():
-    fig, ax = plt.subplots(figsize=(11.5, 5.4))
-    ax.set_xlim(0, 11.5)
-    ax.set_ylim(0, 5.4)
+    fig, ax = plt.subplots(figsize=(11.6, 5.9))
+    ax.set_xlim(0, 11.6)
+    ax.set_ylim(0, 5.9)
     ax.axis('off')
 
+    PAD = 0.03
+
     def box(x, y, w, h, text, fc, ec='#333333', fs=9.2, bold=False, ls='-'):
-        p = FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.06,rounding_size=0.1",
-                           fc=fc, ec=ec, lw=1.4, linestyle=ls)
+        p = FancyBboxPatch((x, y), w, h, boxstyle=f"round,pad={PAD},rounding_size=0.1",
+                           fc=fc, ec=ec, lw=1.4, linestyle=ls, zorder=2)
         ax.add_patch(p)
         ax.text(x + w/2, y + h/2, text, ha='center', va='center',
-                fontsize=fs, fontweight='bold' if bold else 'normal', color='#1A1A1A')
+                fontsize=fs, fontweight='bold' if bold else 'normal', color='#1A1A1A', zorder=3)
 
-    def arr(x1, y1, x2, y2, col='#333333'):
+    def arr(x1, y1, x2, y2, col='#333333', ls='-', lw=1.45):
         a = FancyArrowPatch((x1, y1), (x2, y2), arrowstyle='-|>',
-                            mutation_scale=13, lw=1.4, color=col)
+                            mutation_scale=13, lw=lw, linestyle=ls, color=col,
+                            shrinkA=0, shrinkB=0, zorder=4)
         ax.add_patch(a)
 
     # Top panel: Common Leaky Pipeline
-    bg_top = FancyBboxPatch((0.15, 3.65), 11.2, 1.55, boxstyle="round,pad=0.05,rounding_size=0.12",
-                            fc='#FFF5F5', ec='#D9534F', lw=1.3, linestyle='--')
+    bg_top = FancyBboxPatch((0.15, 4.10), 11.3, 1.60, boxstyle="round,pad=0.05,rounding_size=0.12",
+                            fc='#FFF5F5', ec='#D9534F', lw=1.3, linestyle='--', zorder=1)
     ax.add_patch(bg_top)
-    ax.text(0.35, 5.0, '(a) Pitfall in Prior Literature: Non-Causal Offline DWT Pipeline (Look-Ahead Leakage)',
-            fontsize=10, fontweight='bold', color='#B52B27')
+    ax.text(0.35, 5.47, '(a) Pitfall in Prior Literature: Non-Causal Offline DWT Pipeline (Look-Ahead Leakage)',
+            fontsize=10, fontweight='bold', color='#B52B27', zorder=3)
 
-    box(0.35, 3.9, 1.85, 0.82, 'Full Traffic Series\n(Train + Val + Test)', '#FCE4E4', '#C9302C')
-    arr(2.2, 4.31, 2.65, 4.31, '#C9302C')
-    box(2.65, 3.9, 2.3, 0.82, 'Offline Bidirectional DWT\n(Non-Causal Filtering)', '#F8CECC', '#C9302C', bold=True)
-    arr(4.95, 4.31, 5.4, 4.31, '#C9302C')
-    box(5.4, 3.9, 2.35, 0.82, 'Chronological Split &\nWindow Feature Extraction', '#FCE4E4', '#C9302C')
-    arr(7.75, 4.31, 8.2, 4.31, '#C9302C')
-    box(8.2, 3.9, 2.95, 0.82, 'Future Target Info Leaks into\n$t-1$ Features (+15%–39% Fake Gain)', '#FADBD8', '#A93226', fs=8.6, bold=True)
+    b1 = (0.35, 4.35, 1.85, 0.84)
+    b2 = (2.68, 4.35, 2.28, 0.84)
+    b3 = (5.44, 4.35, 2.32, 0.84)
+    b4 = (8.24, 4.35, 3.00, 0.84)
+    box(*b1, 'Full Traffic Series\n(Train + Val + Test)', '#FCE4E4', '#C9302C')
+    box(*b2, 'Offline Bidirectional DWT\n(Non-Causal Filtering)', '#F8CECC', '#C9302C', bold=True)
+    box(*b3, 'Chronological Split &\nWindow Feature Extraction', '#FCE4E4', '#C9302C')
+    box(*b4, 'Future Target Info Leaks into\n$t-1$ Features (+14.5%–38.4% Fake Gain)', '#FADBD8', '#A93226', fs=8.5, bold=True)
+
+    ym_top = 4.35 + 0.84 / 2
+    arr(b1[0] + b1[2] + PAD + 0.02, ym_top, b2[0] - PAD - 0.02, ym_top, '#C9302C')
+    arr(b2[0] + b2[2] + PAD + 0.02, ym_top, b3[0] - PAD - 0.02, ym_top, '#C9302C')
+    arr(b3[0] + b3[2] + PAD + 0.02, ym_top, b4[0] - PAD - 0.02, ym_top, '#C9302C')
 
     # Bottom panel: Proposed Strictly Causal CAWT-PST Framework
-    bg_bot = FancyBboxPatch((0.15, 0.15), 11.2, 3.25, boxstyle="round,pad=0.05,rounding_size=0.12",
-                            fc='#F4F9FD', ec='#2C6E9B', lw=1.4)
+    bg_bot = FancyBboxPatch((0.15, 0.15), 11.3, 3.70, boxstyle="round,pad=0.05,rounding_size=0.12",
+                            fc='#F4F9FD', ec='#2C6E9B', lw=1.4, zorder=1)
     ax.add_patch(bg_bot)
-    ax.text(0.35, 3.2, '(b) Proposed Strictly Causal Multi-Scale Framework (CAWT-PST, Zero Future Leakage)',
-            fontsize=10, fontweight='bold', color='#1B4F72')
+    ax.text(0.35, 3.63, '(b) Proposed Strictly Causal Multi-Scale Framework (CAWT-PST, Zero Future Leakage)',
+            fontsize=10, fontweight='bold', color='#1B4F72', zorder=3)
 
-    box(0.35, 1.3, 1.7, 1.1, 'Strictly Causal\nHistory Input\n' + r'$\{x(\tau) : \tau \leq t-1\}$', '#E3F2FD', '#1F618D', fs=9.0, bold=True)
+    # Left input box
+    binp = (0.35, 1.38, 1.68, 1.12)
+    box(*binp, 'Strictly Causal\nHistory Input\n' + r'$\{x(\tau) : \tau \leq t-1\}$', '#E3F2FD', '#1F618D', fs=8.9, bold=True)
 
-    # Three parallel causal branches
-    arr(2.05, 2.15, 2.55, 2.6, '#1F618D')
-    arr(2.05, 1.85, 2.55, 1.85, '#1F618D')
-    arr(2.05, 1.55, 2.55, 1.0, '#1F618D')
+    # Three well-spaced parallel causal branches
+    bc1 = (2.60, 2.48, 3.08, 0.68)
+    bc2 = (2.60, 1.60, 3.08, 0.68)
+    bc3 = (2.60, 0.72, 3.08, 0.68)
+    box(*bc1, '1. Causal À Trous Wavelet (CAWT)\n' + r'$c_j(t) = \frac{1}{2}[c_{j-1}(t)+c_{j-1}(t-2^{j-1})]$', '#D6EAF8', '#2471A3', fs=8.6)
+    box(*bc2, '2. Causal Periodic Anchoring\nDaily Lag ($t-P+H-1$), Cyclical Time, Stats', '#D5F5E3', '#1E8449', fs=8.5)
+    box(*bc3, '3. Train-Only Sparse Spatial Graph\nTop-$K$ Neighbors + CAWT Neighbor Trend', '#FCF3CF', '#B7950B', fs=8.6)
 
-    box(2.55, 2.28, 3.1, 0.72, '1. Causal À Trous Wavelet (CAWT)\n' + r'$c_j(t) = \frac{1}{2}[c_{j-1}(t)+c_{j-1}(t-2^{j-1})]$', '#D6EAF8', '#2471A3', fs=8.8)
-    box(2.55, 1.42, 3.1, 0.72, '2. Causal Periodic Anchoring\nDaily Lag ($t-P+H-1$), Cyclical Time, Stats', '#D5F5E3', '#1E8449', fs=8.7)
-    box(2.55, 0.56, 3.1, 0.72, '3. Train-Only Sparse Spatial Graph\nTop-$K$ Neighbors + CAWT Neighbor Trend', '#FCF3CF', '#B7950B', fs=8.8)
+    # Right pipeline boxes
+    bcat = (6.28, 1.38, 1.68, 1.12)
+    bxgb = (8.42, 1.38, 1.62, 1.12)
+    bout = (10.46, 1.48, 0.80, 0.92)
+    box(*bcat, 'Multi-Scale\nCausal Feature\nConcatenation', '#EBF5FB', '#2471A3', fs=9.0, bold=True)
+    box(*bxgb, 'XGBoost\n(L1 Objective +\nEarly Stopping)', '#FEF9E7', '#B7950B', fs=9.0, bold=True)
+    box(*bout, 'Forecast\n' + r'$\hat{x}_{t+H-1}$', '#D4EFDF', '#1E8449', bold=True, fs=9.1)
 
-    # Merge
-    arr(5.65, 2.64, 6.2, 1.85, '#1F618D')
-    arr(5.65, 1.78, 6.2, 1.85, '#1E8449')
-    arr(5.65, 0.92, 6.2, 1.85, '#B7950B')
+    # Exact edge-to-edge arrows: Input -> 3 branches
+    x_in_r = binp[0] + binp[2] + PAD + 0.02
+    x_br_l = bc1[0] - PAD - 0.02
+    arr(x_in_r, 2.26, x_br_l, bc1[1] + bc1[3] / 2, '#2471A3')
+    arr(x_in_r, 1.94, x_br_l, bc2[1] + bc2[3] / 2, '#1E8449')
+    arr(x_in_r, 1.62, x_br_l, bc3[1] + bc3[3] / 2, '#B7950B')
 
-    box(6.2, 1.3, 1.7, 1.1, 'Multi-Scale\nCausal Feature\nConcatenation', '#EBF5FB', '#2471A3', bold=True)
-    arr(7.9, 1.85, 8.35, 1.85, '#1F618D')
+    # Exact edge-to-edge arrows: 3 branches -> Concatenation (separated anchor points, no collision)
+    x_br_r = bc1[0] + bc1[2] + PAD + 0.02
+    x_cat_l = bcat[0] - PAD - 0.02
+    arr(x_br_r, bc1[1] + bc1[3] / 2, x_cat_l, 2.26, '#2471A3')
+    arr(x_br_r, bc2[1] + bc2[3] / 2, x_cat_l, 1.94, '#1E8449')
+    arr(x_br_r, bc3[1] + bc3[3] / 2, x_cat_l, 1.62, '#B7950B')
 
-    box(8.35, 1.3, 1.65, 1.1, 'XGBoost\n(L1 Objective +\nEarly Stopping)', '#FEF9E7', '#B7950B', bold=True)
-    arr(10.0, 1.85, 10.35, 1.85, '#1F618D')
+    # Direct shortcut arrow for Raw-12 history features (top routing)
+    x_in_mid = binp[0] + binp[2] / 2
+    y_in_top = binp[1] + binp[3] + PAD + 0.02
+    x_cat_mid = bcat[0] + bcat[2] / 2
+    y_cat_top = bcat[1] + bcat[3] + PAD + 0.02
+    y_route = 3.36
+    ax.plot([x_in_mid, x_in_mid, x_cat_mid], [y_in_top, y_route, y_route],
+            color='#566573', lw=1.35, ls='--', zorder=3)
+    arr(x_cat_mid, y_route, x_cat_mid, y_cat_top, '#566573', ls='--', lw=1.35)
+    ax.text((x_in_mid + x_cat_mid) / 2, y_route + 0.07,
+            'Direct Residual Connection: Raw-12 History Window',
+            ha='center', va='bottom', fontsize=8.3, color='#34495E', fontweight='bold', zorder=4)
 
-    box(10.35, 1.4, 0.85, 0.9, 'Forecast\n' + r'$\hat{x}_{t+H-1}$', '#D4EFDF', '#1E8449', bold=True, fs=9.2)
+    # Concatenation -> XGBoost -> Forecast
+    ym_bot = bcat[1] + bcat[3] / 2
+    arr(bcat[0] + bcat[2] + PAD + 0.02, ym_bot, bxgb[0] - PAD - 0.02, ym_bot, '#1F618D')
+    arr(bxgb[0] + bxgb[2] + PAD + 0.02, ym_bot, bout[0] - PAD - 0.02, ym_bot, '#1F618D')
 
-    ax.text(5.75, 0.3, r'Guaranteed Causality: All decomposition, graph construction, and normalization strictly use $\tau \leq t-1$ (or training set only).',
-            ha='center', va='center', fontsize=8.5, style='italic', color='#34495E')
+    ax.text(5.80, 0.36, r'Guaranteed Causality: All decomposition, graph construction, and normalization strictly use $\tau \leq t-1$ (or training set only).',
+            ha='center', va='center', fontsize=8.5, style='italic', color='#34495E', zorder=3)
 
     plt.tight_layout()
     p = os.path.join(OUT_DIR, 'fig1_framework.png')
@@ -332,7 +369,7 @@ def make_fig4():
     ax3.grid(True, alpha=0.25)
 
     plt.tight_layout()
-    p = os.path.join(OUT_DIR, 'fig4_ablation_sensitivity.png')
+    p = os.path.join(OUT_DIR, 'fig5_ablation_sensitivity.png')
     fig.savefig(p, dpi=300, bbox_inches='tight', facecolor='white')
     plt.close(fig)
     print('Saved:', p)

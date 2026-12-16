@@ -164,7 +164,7 @@ for ax, ds, seg in zip([ax1, ax2], ['METR-LA', 'PeMS04'], [seg_metr, seg_pems]):
     ax.grid(True, alpha=0.25)
 
 plt.tight_layout()
-p5 = os.path.join(OUT_DIR, 'fig5_forecast_curves.png')
+p5 = os.path.join(OUT_DIR, 'fig4_forecast_curves.png')
 fig.savefig(p5, dpi=300, bbox_inches='tight', facecolor='white')
 plt.close(fig)
 print("Saved:", p5)
